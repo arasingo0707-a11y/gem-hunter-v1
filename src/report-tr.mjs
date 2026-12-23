@@ -1,9 +1,12 @@
 // Plain-text Telegram report. Formatting only; never changes trading decisions.
+import {entryFloorUsd} from './engine.mjs';
 const num=(n,d=0)=>Number.isFinite(n)?new Intl.NumberFormat('tr-TR',{minimumFractionDigits:d,maximumFractionDigits:d}).format(n):'—';
 const signed=(n,d=2)=>Number.isFinite(n)?`${n>0?'+':''}${num(n,d)}`:'—';
 const date=s=>{const d=new Date(s);return Number.isFinite(d.getTime())?new Intl.DateTimeFormat('tr-TR',{timeZone:'Europe/Istanbul',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(d):'—';};
 const duration=h=>{if(!Number.isFinite(h)||h<0)return '—';const m=Math.floor(h*60);return `${Math.floor(m/60)} sa ${m%60} dk`;};
 const reasons={
+  'mcap below floor':'MCAP '+num(entryFloorUsd)+' $ altında',
+  'mcap unavailable':'MCAP hesaplanamadı',
   'already sampled':'Bu coinde deneme tamamlandı',
   'no round trip':'Anında satış fiyatı alınamadı',
   'round trip cost':'Alım ve hemen satış kaybı %15 üzerinde',
@@ -61,6 +64,7 @@ export function formatPaperTrade(mint,r){
   const lines=[`GEM HUNTER | ${title}`, 'Gerçek işlem yok', `Coin adresi: ${mint}`];
   if(r.action==='buy')lines.push(`Tahmini maliyet (masraflar dahil): ${num(r.costSol,6)} SOL`,`Tahmini fiyat kayması: %${num(r.slippage*100,2)}`);
   else lines.push(`Sanal gerçekleşmiş kâr/zarar: ${signed(r.pnlSol,6)} SOL`,`Neden: ${label(r.reason)}`);
+  if(r.entryCapUsd&&!r.entry)lines.push('MCAP '+num(r.entryCapUsd,2)+' $');
   if(r.entry){
     const e=r.entry;
     lines.push('MCAP '+num(e.cap)+' $ • Rezerv '+num(e.reserve,3)+' SOL',
@@ -90,14 +94,22 @@ export function formatPreview(a){
     ...trialLines(a),'Yalnız kayıtlı gözlemler kullanıldı. Sonuçlar yeni hesaba aktarılmaz.').join('\n');
 }
 
+export function formatCapWindow(w,historical=false){
+  const title=historical?'V1.11 geçmiş taraması • Yalnızca gözlem':'V1.12 • Tüm hesaplarda yeni alım sınırı';
+  return [title+' • MCAP en az '+num(w.floor)+' $',
+    'Giriş süresinde eşiğe ulaşan '+w.reached+'/'+w.seen+' coin',
+    'Gözlemler • Eşik altı '+w.below+' • Eşikte veya üstünde '+w.above+' • Hesaplanamadı '+w.unknown].join('\n');
+}
+
 export function formatLab(lab){
-  if(!lab)return 'V1.11 ilk yeni gözlemi bekliyor.';
-  const lines=['GEM Hunter V1.11 | Sanal karşılaştırma',date(lab.startedAt)+' itibarıyla • Her hesap 1.000 $',
+  if(!lab)return 'V1.12 ilk yeni gözlemi bekliyor.';
+  const lines=['GEM Hunter V1.12 | Sanal karşılaştırma',date(lab.startedAt)+' itibarıyla • Her hesap 1.000 $',
     ...(lab.filtered?['Analiz V1.10 itibarıyla • Mayhem hariç • GEM Avcısı V1.11 ile başlar']:[]),
     lab.uniqueMints+' coin • '+lab.samples+' gözlem • Uygun zaman '+lab.eligibleAge,
     'Doğrulanan dağılım '+lab.actualDistribution+' • Üst sınır kullanılan '+lab.upperBound,
     'Eksik işlem geçmişi '+lab.missingActivity+' • Fiyat kıyası yok '+lab.missingPriceChange,
     'Eşleşen cüzdan işlemi '+lab.walletPairs+' • Geçmiş başarı sinyali '+lab.provenSignals];
+  if(lab.capWindow)lines.push(formatCapWindow(lab.capWindow));
   for(const a of lab.arms){
     const m=a.missed;
     lines.push('',a.name+' | Alım '+a.buys+' • Tam satış '+a.fullSales+' • Kısmi '+a.partialSales,
@@ -114,6 +126,7 @@ export function formatLab(lab){
 }
 
 const detailLabels={
+  lowCap:reasons['mcap below floor'],missingCap:reasons['mcap unavailable'],
   mint:'yeni token basma yetkisi',freeze:'dondurma yetkisi',program:'token programı',
   top10:'ölçülen ilk 10 payı %35 üzerinde',upper:'dağılım bilinmiyor, üst sınır %35 üzerinde',
   share:'dağılım verisi',creator:'kurucu satışı',history:'işlem geçmişi',thin:'düşük SOL rezervi',
@@ -125,7 +138,7 @@ const detailLabels={
 const translated=k=>Object.hasOwn(detailLabels,k)?detailLabels[k]:'belirsiz';
 export function formatHit(hits,social){
   const first=hits[0];
-  const lines=['GEM Hunter V1.11 | Ret sonrası fiyat hareketi',first.mint,
+  const lines=['GEM Hunter V1.12 | Ret sonrası fiyat hareketi',first.mint,
     'Gözlem '+date(first.ts)+' • Türkiye saati'];
   for(const h of hits){
     const {observed,unknown,reserve,share,measured,activityReady,comparisonReady}=h.detail;
@@ -143,7 +156,7 @@ export function formatHit(hits,social){
 }
 
 export function formatQuality(lab,rpc,skips={}){
-  const lines=['GEM Hunter V1.11 | Veri kalitesi'];
+  const lines=['GEM Hunter V1.12 | Veri kalitesi'];
   const q=lab?.quality;
   if(q){
     lines.push((lab.filtered?'V1.10 ve sonrası gözlem ':'V1.8 ve sonrası gözlem ')+q.samples+' • Genişletilen tarama '+q.expanded+' • Tamamlanan '+q.recovered,
@@ -179,7 +192,7 @@ const studyLabels={
   pastCrash:'Kurucunun önceki coininde en az %50 düşüş'
 };
 export function formatDiscovery(d,detail=false){
-  const lines=['GEM Hunter V1.11 | Erken davranış analizi'];
+  const lines=['GEM Hunter V1.12 | Erken davranış analizi'];
   if(!d?.seen)return lines.concat('İlk uygun V1.10 gözlemi bekleniyor.').join('\n');
   lines.push('İzlenen '+d.seen+' coin • MCAP hesaplanan '+d.withSupply,
     'Sonuç ölçümü • 3–6 dk içindeki ilk SOL fiyatı');

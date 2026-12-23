@@ -1,6 +1,6 @@
 // Independent paper accounts. Identical inputs, no signing or order endpoints.
 import {Discovery} from './discovery.mjs';
-import {Engine} from './engine.mjs';
+import {Engine,entryFloorUsd,marketCapUsd} from './engine.mjs';
 import {explainSkip} from './quality.mjs';
 import {WalletBook} from './wallets.mjs';
 
@@ -18,10 +18,10 @@ function trialDecision(a,s,extra,measured,held){
   // Only a first observation can use assumed movement. Never replace an
   // expired comparison, measured movement or an exit quote with this proxy.
   const assumed=!held&&extra?.comparison==='first'&&s.volatility==null&&s.adverseMove==null;
-  const result=a.engine.onSnapshot(assumed?{...s,volatility:.02,adverseMove:.02}:s);
+  const result=a.engine.onSnapshot(assumed?{...s,volatility:.02,adverseMove:.02}:s,extra);
   const t=a.trial;
   if(result.action==='buy'){
-    const cap=s.vSol/s.vToken*extra.supply*s.solUsd;
+    const cap=result.entryCapUsd??marketCapUsd(s,extra.supply);
     const entry={missingHistory:!s.activity,assumed,measured,cap:Number.isFinite(cap)&&cap>0?cap:null,
       upper:s.risk.top10Share,reserve:s.realSol};
     t.entries.set(s.mint,entry);
@@ -135,6 +135,7 @@ export class Lab {
     this.highlights=[];
     this.quality={samples:0,expanded:0,recovered:0,first:0,expired:0,issues:{}};
     this.mints=new Set();
+    this.capWindows=new Map();
     this.counts={samples:0,eligibleAge:0,missingActivity:0,missingPriceChange:0,
       actualDistribution:0,upperBound:0,above35:0,creatorSales:0,provenSignals:0};
     for(const arm of this.arms)Object.assign(arm,armCounters());
@@ -147,12 +148,12 @@ export class Lab {
   open(){return new Set(this.arms.flatMap(a=>[...a.engine.positions.keys()]));}
   missing(mint,ts){for(const a of this.arms)a.engine.markUnavailable(mint,ts);}
   observe(raw,extra,blocked=false){
-    if([110,111].includes(extra?.version))this.standardOnly();
+    if([110,111,112].includes(extra?.version))this.standardOnly();
     if(raw.mayhem===true||(this.filtered&&raw.mayhem!==false)){
       return this.arms.map(({name,engine})=>({name,...(raw.mayhem===true&&engine.positions.has(raw.mint)?
         engine.onSnapshot(raw):{action:'skip',reason:'mayhem or unknown mode'})}));
     }
-    if(extra?.version===111&&!this.hunter){
+    if([111,112].includes(extra?.version)&&!this.hunter){
       this.hunter={name:hunter.name,...armCounters(),trial:{startedAt:raw.ts,entries:new Map(),skips:{}},
         engine:new Engine({...hunter,startingUsd:1000,referenceSolUsd:raw.solUsd,maxOpen:2,maxQuoteAgeMs:30000,maxSlip:.07})};
       this.arms.push(this.hunter);
@@ -164,7 +165,7 @@ export class Lab {
     const measured=Number.isFinite(share)&&share>=0&&share<=1&&share<=s.risk.top10Share;
     if(measured)s.risk.top10Share=share;
     this.discovery.observe(s,extra,measured);
-    if([18,19,110,111].includes(extra?.version)){
+    if([18,19,110,111,112].includes(extra?.version)){
       const q=this.quality;
       q.samples++;
       if(extra.expanded){q.expanded++;if(s.activity)q.recovered++;}
@@ -181,6 +182,19 @@ export class Lab {
     if(proven)c.provenSignals++;
     const eligible=!s.contextRiskBlock&&!s.migrated&&s.ageMs>=minute&&s.sameCreationBlock===false;
     if(eligible){c.eligibleAge++;if(s.risk.top10Share>.35)c.above35++;}
+    // Separate historical coverage from new observations. Count a mint only
+    // once per window even if it crosses the threshold repeatedly.
+    if(eligible&&[111,112].includes(extra?.version)&&s.source==='observed-snapshot'&&
+       s.venue==='pump-sol-curve'&&s.migrated===false&&Number.isFinite(s.quoteTs)&&
+       s.quoteTs>0&&s.quoteTs<=s.ts&&s.ts-s.quoteTs<=30000){
+      const w=this.capWindows.get(extra.version)??{seen:new Set(),reached:new Set(),below:0,above:0,unknown:0};
+      this.capWindows.set(extra.version,w);
+      w.seen.add(s.mint);
+      const cap=marketCapUsd(s,extra.supply);
+      if(cap===null)w.unknown++;
+      else if(cap<entryFloorUsd)w.below++;
+      else {w.above++;w.reached.add(s.mint);}
+    }
     const hits=[];
     const decisions=this.arms.map(a=>{
       const e=a.engine;
@@ -189,7 +203,7 @@ export class Lab {
         if(Number.isFinite(s.risk.top10Share)&&s.risk.top10Share>=0&&s.risk.top10Share<=.35)a.both++;
       }
       const held=e.positions.has(s.mint);
-      const result=a.trial?trialDecision(a,s,extra,measured,held):e.onSnapshot(s);
+      const result=a.trial?trialDecision(a,s,extra,measured,held):e.onSnapshot(s,extra);
       const detail=!held&&result.action==='skip'?explainSkip(s,result,e.c,measured,extra?.historyIssue):null;
       if(detail){
         a.groups[detail.group]++;
@@ -206,8 +220,13 @@ export class Lab {
     }
     return decisions;
   }
+  capReport(version){
+    const w=this.capWindows.get(version);
+    return {floor:entryFloorUsd,seen:w?.seen.size??0,reached:w?.reached.size??0,
+      below:w?.below??0,above:w?.above??0,unknown:w?.unknown??0};
+  }
   report(){
-    return {startedAt:this.startedAt,filtered:this.filtered===true,discovery:this.discovery.report(),quality:structuredClone(this.quality),highlights:[...this.highlights],...this.counts,uniqueMints:this.mints.size,walletPairs:this.wallets.pairs,
+    return {startedAt:this.startedAt,filtered:this.filtered===true,capWindow:this.capReport(112),discovery:this.discovery.report(),quality:structuredClone(this.quality),highlights:[...this.highlights],...this.counts,uniqueMints:this.mints.size,walletPairs:this.wallets.pairs,
       arms:this.arms.map(a=>{
         const e=a.engine,full=e.closed.filter(t=>!t.partial).length;
         return {name:a.name,...e.report(),...(a.trial?{trial:trialReport(a)}:{}),buys:full+e.positions.size,fullSales:full,partialSales:e.closed.length-full,

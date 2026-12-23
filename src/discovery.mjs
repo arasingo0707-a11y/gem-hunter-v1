@@ -1,6 +1,7 @@
 // Read-only study. Outcomes describe sampled SOL prices, never wallet returns.
 // The trading engine never receives these labels or wallet candidates.
 import {pubkey} from './forensics.mjs';
+import {marketCapUsd} from './engine.mjs';
 
 const minute=60_000;
 const finite=Number.isFinite;
@@ -91,7 +92,7 @@ export class Discovery {
   seen=new Set();
   withSupply=new Set();
   observe(s,r,measured){
-    if(![19,110,111].includes(r?.version)||s.mayhem===true||(r.version>=110&&s.mayhem!==false)||s.source!=='observed-snapshot'||s.venue!=='pump-sol-curve'||
+    if(![19,110,111,112].includes(r?.version)||s.mayhem===true||(r.version>=110&&s.mayhem!==false)||s.source!=='observed-snapshot'||s.venue!=='pump-sol-curve'||
        s.migrated!==false||s.sameCreationBlock!==false||!positive(s.ts)||!positive(s.quoteTs)||
        s.ts<s.quoteTs||s.ts-s.quoteTs>30000||!finite(s.ageMs)||s.ageMs<0||
        !positive(s.vSol)||!positive(s.vToken))return;
@@ -105,7 +106,7 @@ export class Discovery {
     }
     advance(this.band.get(mint),s,price);
     if(s.ageMs>10*minute)return;
-    const cap=positive(r.supply)&&positive(s.solUsd)?price*r.supply*s.solUsd:null;
+    const cap=marketCapUsd(s,r.supply);
     if(positive(cap))this.withSupply.add(mint);
     const inBand=cap>=15000&&cap<=20000&&!this.band.has(mint);
     const early=s.ageMs<=2*minute;

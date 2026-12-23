@@ -23,7 +23,9 @@ export class RpcStats {
 export function explainSkip(s,decision,config,measured,history){
   const risk=s.risk??{},observed=[],unknown=[];
   const check=(value,flag)=>{if(value===false)observed.push(flag);else if(value!==true)unknown.push(flag);};
-  if(decision.reason==='risk unknown/high'){
+  if(decision.reason==='mcap below floor')observed.push('lowCap');
+  else if(decision.reason==='mcap unavailable')unknown.push('missingCap');
+  else if(decision.reason==='risk unknown/high'){
     check(risk.mintAuthorityDisabled,'mint');
     check(risk.freezeAuthorityDisabled,'freeze');
     check(risk.supportedTokenProgram,'program');

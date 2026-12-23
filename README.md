@@ -1,18 +1,26 @@
-# GEM Hunter V1.11 | GEM Avcısı sanal alım deneyi
+# GEM Hunter V1.12 | Yeni sanal alımlarda 11.000 $ MCAP alt sınırı
 
 Yalnızca simülasyon çalışır. Program emir göndermez, özel anahtar istemez ve ücretli veri akışı açmaz. Güncelleme mevcut yedi günlük pilotun başlangıç ve bitiş tarihlerini, bakiyelerini ve işlem geçmişini korur.
 
+## V1.12 giriş kuralı
+
+İlk pilot, Mevcut, Dengeli, Agresif ve GEM Avcısı yeni sanal alım için **en az 11.000 $ MCAP** arar. Bot bu tahmini her gözlemde sanal SOL rezervini sanal token rezervine bölerek, çıkan fiyatı toplam token arzı ve SOL/USD değeriyle çarparak hesaplar. Karar öncesinde değer yuvarlanmaz. Hesap yapılamıyorsa yeni alım yoktur. Eşiğe ulaşan coin diğer risk, süre ve satış kontrollerinden de geçmelidir.
+
+Eşik altındaki coinler mevcut tarama sırasına göre izlenir. Aynı coin sonraki bir gözlemde en az 11.000 $ değerindeyse yeniden değerlendirilebilir. Önceki bir zirve giriş izni sağlamaz. Tüm fiyat hareketleri örnekleme aralarına sığmayabilir. Bu sınır açık pozisyonların satışlarını engellemez veya tek başına satış başlatmaz. V1.11 ve öncesinin işlemleri ilk kurallarıyla geri yüklenir.
+
+Güncellemede V1.11 kayıtlarında eşiğe ulaşmış farklı coin sayısı gösterilir. Saatlik raporun V1.12 satırı yalnızca yeni dönemin verilerini kapsar. Sayım, zamanı ve bağlamı uygun standart coinlerin taze fiyat gözlemlerini kullanır. Eşiğe ulaşan aynı coin bir kez sayılır. Alttaki gözlem sayıları tekrarları içerir. Bu sayılar alım veya kâr tahmini vermez.
+
 ## GEM Avcısı nasıl çalışır?
 
-Yeni hesap, modunun standart olduğu doğrulanmış ilk V1.11 gözleminde 1.000 $ karşılığı sanal SOL ile başlar. İlk pilot, Mevcut, Dengeli ve Agresif hesapları kendi kurallarıyla devam eder. Açık pozisyonlar takipte önceliklidir. Bu yüzden yeni alımlar yeni coin taramasını yavaşlatabilir.
+Yeni hesap, modunun standart olduğu doğrulanmış ilk V1.11 veya sonraki sürüm gözleminde 1.000 $ karşılığı sanal SOL ile başlar. İlk pilot, Mevcut, Dengeli ve Agresif hesapları kendi kurallarıyla devam eder. Açık pozisyonlar takipte önceliklidir. Bu yüzden yeni alımlar yeni coin taramasını yavaşlatabilir.
 
-- **Giriş** için en az 0,25 SOL gerçek rezerv gerekir. Coin 60–600 saniye yaşında olmalıdır. Her coin için tek sanal alım, alım başına 10 $ artı sabit giderler ve aynı anda en fazla iki pozisyon sınırı vardır. Puan eşiği ve fiyatın %30 yükseleceği senaryoya dayalı koşul bu hesapta kullanılmaz. Sosyal medya bilgisi ve piyasa değeri giriş şartı değildir.
+- **Giriş** için en az 0,25 SOL gerçek rezerv gerekir. Coin 60–600 saniye yaşında olmalıdır. Her coin için tek sanal alım, alım başına 10 $ artı sabit giderler ve aynı anda en fazla iki pozisyon sınırı vardır. Puan eşiği ve fiyatın %30 yükseleceği senaryoya dayalı koşul bu hesapta kullanılmaz. Sosyal medya bilgisi giriş şartı değildir. V1.12 ile bu hesapta da 11.000 $ alt sınırı geçerlidir.
 - **Eksik kanıt** kabul edildiğinde alım işaretlenir. Eksik işlem geçmişinde kurucu satışı ve olumsuz akış gözden kaçabilir. Yalnızca ilk karşılaştırmada hareket bilinmiyorsa maliyet hesabı için %2 varsayılır. Süresi dolmuş kıyas ve çıkışlar için bu varsayım kullanılmaz. Yeni satış fiyatı hesaplanamazsa pozisyon açık ve fiyatsız kalır, değeri sıfır sayılır.
 - **Korunan kontroller** arasında Mayhem ve belirsiz modun elenmesi, yetkiler, gözlenen kurucu satışı ve olumsuz akış, ilk 10 payı veya üst sınırı için %35 sınırı, taze veri, bağlam riski, zarar limitleri ve işlem başına %7 kayma tavanı bulunur. Alımdan hemen sonra satış hem güncel hem de alımla değişecek rezervlerde hesaplanır. İki tahminden birinde satış yapılamazsa veya masraflar dahil tahmini kayıp %15'i aşarsa alım yapılmaz. Bu kontrol sonraki satışın gerçekleşmesini garanti etmez.
 - **Çıkış** için mevcut risk, zarar, takip ve kâr kuralları çalışır. Üç dakika dolduğunda ilk geçerli satış fiyatında kalan pozisyon için çıkış denenir. Sonraki fiyatlar gözlenen rezervlere dayanır. Sanal alımın eklediği SOL sonraki ölçümlere taşınmaz.
 - **Sonuçlar** Telegram bildirimlerinde ve durum raporunda görünür. Alım anında geçmişi eksik ve tam olan gruplar ayrı gösterilir. Kârlı sayısı ve grup net sonucu yalnız tamamen kapanmış pozisyonların tüm satışlarını içerir. Toplam portföy değişimi açık pozisyonları da içerir. 10–20 bin $ piyasa değeri aralığındaki alımlar ayrıca sayılır.
 
-Kurulum sırasında V1.10 gözlemlerinin ayrı bir kopyasıyla geçmiş denemesi yapılır. Bu okuma Telegram bildirimi göndermez ve pilot hesabına ya da yeni hesaba işlem eklemez. O dönemde bazı coinler sonraki dakikalarda izlenmediği için geçmiş denemesinde açık kalan pozisyonlar olabilir. Tekrar görmek için sunucuda proje dizininde `docker compose exec -T gem-hunter npm run paper:preview` çalıştırın.
+Eski V1.11 stratejisinin V1.10 gözlemleriyle geçmiş denemesi ayrı bir komutla yapılabilir. Bu eski denemede 11.000 $ filtresi yoktur. Bu okuma Telegram bildirimi göndermez ve pilot hesabına ya da yeni hesaba işlem eklemez. O dönemde bazı coinler sonraki dakikalarda izlenmediği için geçmiş denemesinde açık kalan pozisyonlar olabilir. Tekrar görmek için sunucuda proje dizininde `docker compose exec -T gem-hunter npm run paper:preview` çalıştırın.
 
 ## V1.10 ile değişenler
 
@@ -28,10 +36,10 @@ Teknik kaynaklar [Pump hesap şeması](https://github.com/pump-fun/pump-public-d
 Sunucuda proje klasöründen çalıştırın.
 
 ```sh
-git pull --ff-only origin main && sh upgrade-v111.sh
+git pull --ff-only origin main && sh upgrade-v112.sh
 ```
 
-Komut imajı oluşturur, mevcut kayıtları kontrol eder ve GEM Avcısı geçmiş denemesini gösterir. Sonra pilotu kısa süre durdurur, ana dizininizde gem-hunter-backup ile başlayan özel bir klasöre günlük yedeği alır ve aynı veri biriminden yeniden başlatır. Bu sırada Telegram durdurma mesajı gelebilir. Eski ve yeni botu aynı anda açmayın. Hata olursa kayıtları, .env dosyasını ve kilidi silmeyin. Durumu kontrol etmek için aşağıdaki komutları kullanın.
+Komut imajı oluşturur, mevcut kayıtları kontrol eder ve V1.11 geçmiş taramasını gösterir. Sonra pilotu kısa süre durdurur, ana dizininizde gem-hunter-backup ile başlayan özel bir klasöre günlük yedeği alır ve aynı veri biriminden yeniden başlatır. Bu sırada Telegram durdurma mesajı gelebilir. Eski ve yeni botu aynı anda açmayın. Hata olursa kayıtları, .env dosyasını ve kilidi silmeyin. Durumu kontrol etmek için aşağıdaki komutları kullanın.
 
 ```sh
 docker compose ps

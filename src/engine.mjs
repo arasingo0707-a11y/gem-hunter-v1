@@ -13,6 +13,15 @@ const unit = x => nonnegative(x) && x <= 1;
 const clamp = (x,a,b) => Math.max(a,Math.min(b,x));
 const sum = xs => xs.reduce((a,b)=>a+b,0);
 
+export const entryFloorUsd=11_000;
+// Use only the observed curve, token supply and SOL/USD at this observation.
+// A previously reached high or a rounded figure in a message cannot qualify.
+export function marketCapUsd(s,supply){
+  if(![s.vSol,s.vToken,supply,s.solUsd].every(pos))return null;
+  const cap=s.vSol*(supply/s.vToken)*s.solUsd;
+  return pos(cap)?cap:null;
+}
+
 // Explicit assumptions; price impact from virtual reserves, not market cap.
 // Fees are independent from the slippage allowance.
 export function quote(s, side, amount, c=defaults) {
@@ -110,7 +119,7 @@ export class Engine {
     if (eq<=this.peak*(1-this.c.maxDrawdown)) this.halted=true;
     if (eq<=this.dayPeak*(1-this.c.maxDailyDrawdown)) this.dailyHalt=true;
   }
-  onSnapshot(s) {
+  onSnapshot(s,research) {
     if (!s || typeof s.mint!=='string' || !s.mint || !pos(s.ts) || s.ts<this.lastTs ||
         s.ts<=(this.seenTs.get(s.mint)??0)) return this.reject('duplicate/out-of-order');
     if (!this.seenTs.has(s.mint) && this.seenTs.size>=this.c.maxTokens) return this.reject('token cap');
@@ -167,6 +176,15 @@ export class Engine {
     if(s.ts<(this.cooldown.get(s.mint)??0))return this.reject('cooldown');
     if(this.positions.size>=this.c.maxOpen)return this.reject('position cap');
     if(s.contextRiskBlock===true)return this.reject('context concentration/liquidity risk');
+    // Old journal rows must reconstruct the original ledgers, including open
+    // positions below the new floor. Exits above never consult this check.
+    let entryCapUsd;
+    if(research?.version>=112){
+      if(s.mayhem!==false)return this.reject('mayhem or unknown mode');
+      entryCapUsd=marketCapUsd(s,research.supply);
+      if(entryCapUsd===null)return this.reject('mcap unavailable');
+      if(entryCapUsd<entryFloorUsd)return this.reject('mcap below floor');
+    }
     const risk=entryRisk(s,this.c); if(risk)return this.reject(risk);
     if(score(s)<this.c.minScore)return this.reject('weak signal');
     const q=quote(s,'buy',this.c.positionUsd/s.solUsd,this.c);
@@ -198,7 +216,7 @@ export class Engine {
     this.positions.set(s.mint,{source:s.source,units:q.units,cost:q.cost,mark:immediate.proceeds,
       opened:s.ts,markTs:s.ts,partial:false,peakRatio:immediate.proceeds/q.cost,unpriced:false});
     this.metrics(s.ts);
-    return {action:'buy',costSol:q.cost,slippage:q.required,...assessment};
+    return {action:'buy',costSol:q.cost,slippage:q.required,...assessment,...(entryCapUsd?{entryCapUsd}:{})};
   }
   markUnavailable(mint,ts) {
     const p=this.positions.get(mint);if(!p||!pos(ts)||ts<this.lastTs)return false;
