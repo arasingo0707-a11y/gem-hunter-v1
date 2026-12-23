@@ -6,6 +6,7 @@ import {Engine} from './engine.mjs';
 import {observeCandidate,solUsd} from './live-data.mjs';
 import {pubkey,decode58} from './forensics.mjs';
 import {collectContext,ContextBook} from './context.mjs';
+import {formatPaperReport,formatPaperTrade} from './report-tr.mjs';
 const cap=40*1024*1024,period=7*86400000;
 export const pilotConfig=referenceSolUsd=>({startingUsd:1000,referenceSolUsd,maxOpen:2,maxQuoteAgeMs:30000});
 export function restoreJournal(rows){
@@ -75,20 +76,21 @@ async function run(){
     appendFileSync(path,line,{mode:0o600});
   }
   function report(){
-    const now=Date.now();return {...engine.report(),mode:'LIVE PAPER pilot — actual trades disabled',startedAt:new Date(header.startedAt).toISOString(),
+    const now=Date.now(),fullSales=engine.closed.filter(t=>!t.partial).length;return {...engine.report(),mode:'LIVE PAPER pilot — actual trades disabled',startedAt:new Date(header.startedAt).toISOString(),
+      startingUsd:engine.c.startingUsd,buyCount:fullSales+engine.positions.size,fullSales,partialSales:engine.closed.length-fullSales,
       elapsedHours:(now-header.startedAt)/3600000,windowEnded:now-header.startedAt>=period,acceptedCreations:events,queued:q.pending.size,
       verifiedSnapshots:snapshots,contextReports:contexts,skips,networkErrors,websocketConnected:socket?.readyState===WebSocket.OPEN};
   }
   function markMissing(mint,ts){if(engine.positions.has(mint)){append({type:'unpriced',mint,ts});engine.markUnavailable(mint,ts);}}
   function stop(){
     if(stopped)return;stopped=true;clearTimeout(reconnect);clearInterval(interval);clearInterval(health);
-    socket?.close();const r=report();console.log(JSON.stringify(r));void notify('GEM Hunter paper durdu.\n'+JSON.stringify(r)).finally(()=>process.exit(0));
+    socket?.close();const r=report();console.log(JSON.stringify(r));void notify(formatPaperReport(r,'stopped')).finally(()=>process.exit(0));
     setTimeout(()=>process.exit(0),9000).unref();
   }
   function finishWindow(){
     if(stopped)return;stopped=true;clearTimeout(reconnect);clearInterval(interval);clearInterval(health);socket?.close();
     const r=report();console.log(JSON.stringify(r));
-    if(!state.ended){append({type:'window-end',ts:Date.now()});state.ended=true;void notify('GEM Hunter 7 günlük pencere sona erdi. Veri kapsamını kontrol edin.\n'+JSON.stringify(r));}
+    if(!state.ended){append({type:'window-end',ts:Date.now()});state.ended=true;void notify(formatPaperReport(r,'finished'));}
     // Remain idle instead of triggering Docker's unless-stopped restart loop.
     process.removeListener('SIGTERM',stop);process.removeListener('SIGINT',stop);
     process.once('SIGTERM',()=>process.exit(0));process.once('SIGINT',()=>process.exit(0));
@@ -140,7 +142,7 @@ async function run(){
       append({type:'snapshot',snapshot:s,candidate:live.candidate,marker:live.marker});
       markers.set(s.mint,live.marker);snapshots++;
       const result=engine.onSnapshot(s);console.log(JSON.stringify({type:'paper-decision',mint:s.mint,ts:s.ts,...result,activityComplete:live.activityComplete}));
-      if(['buy','sell','partial'].includes(result.action))void notify('GEM Hunter SANAL İŞLEM\n'+s.mint+'\n'+JSON.stringify(result));
+      if(['buy','sell','partial'].includes(result.action))void notify(formatPaperTrade(s.mint,result));
       if(!engine.positions.has(c.mint)&&!s.migrated&&s.ageMs<=600000)q.requeue(live.candidate,Date.now());
       // Free market/context data is timestamped separately, for future decisions only.
       if(engine.positions.has(c.mint)||result.action==='buy')void refreshContext(c.mint);
@@ -154,6 +156,6 @@ async function run(){
   if(Date.now()-header.startedAt>=period||state.ended){finishWindow();return;}
   process.once('SIGTERM',stop);process.once('SIGINT',stop);
   connect();interval=setInterval(()=>void tick(),20000);
-  health=setInterval(()=>{const r=report();console.log(JSON.stringify(r));void notify('GEM Hunter paper özeti\n'+JSON.stringify(r));},3600000);
+  health=setInterval(()=>{const r=report();console.log(JSON.stringify(r));void notify(formatPaperReport(r));},3600000);
 }
 if(process.argv[1]&&import.meta.url===new URL('file://'+process.argv[1]).href)await run();
