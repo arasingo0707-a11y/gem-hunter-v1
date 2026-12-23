@@ -1,6 +1,20 @@
-# GEM Hunter V1.12 | Yeni sanal alımlarda 11.000 $ MCAP alt sınırı
+# GEM Hunter V1.13 | Hareketliler ve Popülerler
 
 Yalnızca simülasyon çalışır. Program emir göndermez, özel anahtar istemez ve ücretli veri akışı açmaz. Güncelleme mevcut yedi günlük pilotun başlangıç ve bitiş tarihlerini, bakiyelerini ve işlem geçmişini korur.
+
+## V1.13 kurulumu ve liste kontrolü
+
+1. [PumpFomo](https://pumpfomo.com/signin) üzerinden Telegram ile giriş yapın. Ücretsiz planda kalın. Cüzdan, para yatırma veya abonelik gerekmez.
+2. Panelde yeni bir API anahtarı oluşturun. Yalnızca `read:pump` yetkisini seçin. Anahtarı güvenle saklayın, sohbet veya ekran görüntüsünde paylaşmayın. [Anahtar bilgileri](https://pumpfomo.com/docs/account-keys-create)
+3. Çalışan pilotun sunucusunda `cd ~/gem-hunter-v1 && git pull --ff-only origin main && sh upgrade-v113.sh` çalıştırın.
+4. Terminal anahtarı istediğinde yapıştırıp Enter tuşuna basın. Girdi görünmez. Değer sunucudaki `.env` dosyasında kalır. Boş Enter mevcut ayarı korur. Geçersiz biçimde yükseltme başlamaz.
+5. `Listeler okundu` ve ardından `V1.13 açıldı` satırlarını kontrol edin. Görülen ortak sayı, o andaki iki listede de bulunan Solana Pump adreslerinin sayısıdır. Sıfır olabilir. Liste isteği başarısız olsa bile V1.13 kurulabilir. Listeler doğrulanamazsa yeni sanal alım olmaz. Yeni anahtar girmek için aynı komut tekrar çalıştırılabilir.
+
+Beş sanal hesapta alım için aynı Solana mint adresi hem Hareketliler (Movers) hem Popülerler (Trending) listesinde bulunmalıdır. [Pump.fun Explore](https://pump.fun/explore) verisi için [bağımsız PumpFomo liste servisi](https://pumpfomo.com/docs/pump-board) kullanılır. Adaylar mevcut PumpPortal yeni coin akışından örneklenir. Listelerdeki tüm eski coinler içe aktarılmaz. 60–600 saniye aralığı, 11.000 $ MCAP, Mayhem ve mevcut risk kuralları korunur. Bu şartların birleşimi hiç alım üretmeyebilir.
+
+Kontrol giriş süresi ve MCAP koşullarını geçen adaylarda yapılır. İlk listede adres bulunamazsa ikinci sorgu yapılmaz. Her iki liste için en fazla 60 saniyelik veri kabul edilir. Kanıt eksikse, kota dolarsa veya listeye erişilemezse yeni alım yoktur. Açık pozisyonların satışları listeye bağlı değildir. Önceki kayıtlar kendi kurallarıyla geri yüklenir. Raporun liste sayaçları V1.13 kontrollerini gösterir. Aynı coin birden fazla kez sayılabilir.
+
+[Ücretsiz kota](https://pumpfomo.com/docs) aylık 2.500 kredidir. Yalnızca ücretsiz, başka uygulamalarla paylaşılmayan bir anahtar kullanın. Program bakiye yüklemez, ücretli abonelik açmaz. Servisin maliyetleri değişebilir. Bu pilotta tanılama dahil toplam 1.200 liste isteği sınırı vardır. İstek zamanları kalıcı veri biriminde tutulur. Bu sayaç otomatik sıfırlanmaz. Durum için `docker compose exec -T gem-hunter npm run paper:status` çalıştırın. İki listeye erişimi tekrar denemek için `docker compose exec -T gem-hunter node src/paper-live.mjs --boards-check` çalıştırabilirsiniz. Bu kontrol kota kullanır.
 
 ## V1.12 giriş kuralı
 
@@ -8,7 +22,7 @@ Yalnızca simülasyon çalışır. Program emir göndermez, özel anahtar isteme
 
 Eşik altındaki coinler mevcut tarama sırasına göre izlenir. Aynı coin sonraki bir gözlemde en az 11.000 $ değerindeyse yeniden değerlendirilebilir. Önceki bir zirve giriş izni sağlamaz. Tüm fiyat hareketleri örnekleme aralarına sığmayabilir. Bu sınır açık pozisyonların satışlarını engellemez veya tek başına satış başlatmaz. V1.11 ve öncesinin işlemleri ilk kurallarıyla geri yüklenir.
 
-Güncellemede V1.11 kayıtlarında eşiğe ulaşmış farklı coin sayısı gösterilir. Saatlik raporun V1.12 satırı yalnızca yeni dönemin verilerini kapsar. Sayım, zamanı ve bağlamı uygun standart coinlerin taze fiyat gözlemlerini kullanır. Eşiğe ulaşan aynı coin bir kez sayılır. Alttaki gözlem sayıları tekrarları içerir. Bu sayılar alım veya kâr tahmini vermez.
+Saatlik raporun MCAP satırı V1.12 ve sonraki sürümleri kapsar. Sayım, zamanı ve bağlamı uygun standart coinlerin taze fiyat gözlemlerini kullanır. Eşiğe ulaşan aynı coin bir kez sayılır. Alttaki gözlem sayıları tekrarları içerir. Bu sayılar alım veya kâr tahmini vermez.
 
 ## GEM Avcısı nasıl çalışır?
 
@@ -36,10 +50,10 @@ Teknik kaynaklar [Pump hesap şeması](https://github.com/pump-fun/pump-public-d
 Sunucuda proje klasöründen çalıştırın.
 
 ```sh
-git pull --ff-only origin main && sh upgrade-v112.sh
+git pull --ff-only origin main && sh upgrade-v113.sh
 ```
 
-Komut imajı oluşturur, mevcut kayıtları kontrol eder ve V1.11 geçmiş taramasını gösterir. Sonra pilotu kısa süre durdurur, ana dizininizde gem-hunter-backup ile başlayan özel bir klasöre günlük yedeği alır ve aynı veri biriminden yeniden başlatır. Bu sırada Telegram durdurma mesajı gelebilir. Eski ve yeni botu aynı anda açmayın. Hata olursa kayıtları, .env dosyasını ve kilidi silmeyin. Durumu kontrol etmek için aşağıdaki komutları kullanın.
+Komut imajı oluşturur, mevcut kayıtları kontrol eder ve liste erişimini sınar. Sonra pilotu kısa süre durdurur, ana dizininizde gem-hunter-backup ile başlayan özel bir klasöre günlük yedeği alır ve aynı veri biriminden yeniden başlatır. Bu sırada Telegram durdurma mesajı gelebilir. Eski ve yeni botu aynı anda açmayın. Hata olursa kayıtları, .env dosyasını ve kilidi silmeyin. Durumu kontrol etmek için aşağıdaki komutları kullanın.
 
 ```sh
 docker compose ps

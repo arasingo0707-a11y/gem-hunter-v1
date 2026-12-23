@@ -2,7 +2,8 @@
 // No private keys, trading endpoints, paid feeds, or automatic deposit.
 import {appendFileSync,mkdirSync,readFileSync,statSync,existsSync,openSync,closeSync,unlinkSync} from 'node:fs';
 import {join} from 'node:path';
-import {Engine} from './engine.mjs';
+import {Engine,entryFloorUsd,marketCapUsd} from './engine.mjs';
+import {Boards,boardStatus} from './boards.mjs';
 import {observeCandidate,solUsd} from './live-data.mjs';
 import {pubkey,decode58,RpcReader} from './forensics.mjs';
 import {collectContext,ContextBook} from './context.mjs';
@@ -18,7 +19,7 @@ export function restoreJournal(rows,{historical=false}={}){
     !(header.referenceSolUsd>0))throw Error('Invalid paper journal header; do not reset');
   const engine=new Engine(pilotConfig(header.referenceSolUsd)),context=new ContextBook(),candidates=new Map(),markers=new Map();
   const socials=new SocialBook();
-  let snapshots=0,contexts=0,ended=false,lab=null,filtered=false,hunterEra=false,capEra=false;
+  let snapshots=0,contexts=0,ended=false,lab=null,filtered=false,hunterEra=false,capEra=false,boardEra=false;
   for(const r of rows.slice(1)){
     if(ended)throw Error("Unexpected record after session end");
     if(r.type==='window-end'){ended=true;continue;}
@@ -33,15 +34,17 @@ export function restoreJournal(rows,{historical=false}={}){
       r.marker?.ts!==r.snapshot.ts)throw Error('Invalid paper journal record');
     const s={...r.snapshot};
     if(!Number.isFinite(s.ts)||s.ts<engine.lastTs||s.ts<=(engine.seenTs.get(s.mint)??0))throw Error('Invalid journal order');
-    if(capEra&&r.research?.version!==112)throw Error('Legacy snapshot after V1.12 boundary');
-    if(r.research?.version===112)capEra=true;
-    if(hunterEra&&![111,112].includes(r.research?.version))throw Error('Legacy snapshot after V1.11 boundary');
-    if([111,112].includes(r.research?.version))hunterEra=true;
-    if([110,111,112].includes(r.research?.version)){
+    if(boardEra&&r.research?.version!==113)throw Error('Legacy snapshot after V1.13 boundary');
+    if(r.research?.version===113)boardEra=true;
+    if(capEra&&![112,113].includes(r.research?.version))throw Error('Legacy snapshot after V1.12 boundary');
+    if([112,113].includes(r.research?.version))capEra=true;
+    if(hunterEra&&![111,112,113].includes(r.research?.version))throw Error('Legacy snapshot after V1.11 boundary');
+    if([111,112,113].includes(r.research?.version))hunterEra=true;
+    if([110,111,112,113].includes(r.research?.version)){
       if(typeof s.mayhem!=='boolean')throw Error('Missing verified curve mode');
       filtered=true;
     }else if(filtered)throw Error('Legacy snapshot after V1.10 boundary');
-    if([17,18,19,110,111,112].includes(r.research?.version)||historical){
+    if([17,18,19,110,111,112,113].includes(r.research?.version)||historical){
       lab??=new Lab(historical?header.referenceSolUsd:s.solUsd,historical?header.startedAt:s.ts);
       lab.observe(s,r.research,context.at(s.mint,s.ts,s.source).riskBlock===true);
     }else if(lab)throw Error('Missing V1.10 data after upgrade');
@@ -52,7 +55,7 @@ export function restoreJournal(rows,{historical=false}={}){
 }
 // Separate, read-only replay. Do not backfill the new account on startup.
 export function previewHunter(rows){
-  const end=rows.findIndex(r=>r.type==='snapshot'&&[111,112].includes(r.research?.version));
+  const end=rows.findIndex(r=>r.type==='snapshot'&&[111,112,113].includes(r.research?.version));
   const past=rows.slice(0,end<0?rows.length:end).map(r=>
     r.type==='snapshot'&&r.research?.version===110?{...r,research:{...r.research,version:111}}:r);
   return restoreJournal(past).lab?.report().arms.find(a=>a.trial);
@@ -130,10 +133,32 @@ export function planTick(open,pending,turn,index,now){
   }
   return {mint:chooseOpen(),index:index+1};
 }
+// On-demand lookup after the local screen. Held positions never wait on a
+// remote list. Other accounts cannot open on a held-only observation.
+export async function screenBoards(live,boards,held,blocked,clock=Date.now){
+  const {snapshot:s,research:r}=live;
+  if(held||blocked||s.mayhem!==false||s.migrated!==false||s.sameCreationBlock!==false||
+     s.ageMs<60000||s.ageMs>600000||s.ts-s.quoteTs>30000||
+     !(marketCapUsd(s,r.supply)>=entryFloorUsd))return;
+  r.boards=await boards.check(s.mint);
+  const now=clock(),elapsed=now-s.ts;
+  s.ageMs+=elapsed;s.latencyMs+=elapsed;s.ts=now;live.marker.ts=now;
+  r.boardStatus=boardStatus(r.boards,s.mint,now);
+}
 async function run(){
   if(process.env.PAPER_TRADING==='false')throw Error('Real trades are not implemented');
   const dir=process.env.DATA_DIR||'data';mkdirSync(dir,{recursive:true,mode:0o700});
   const path=join(dir,'paper-live.jsonl'),lockPath=join(dir,'paper-live.lock');
+  const boards=new Boards({dir});
+  if(process.argv.includes('--boards-check')){
+    const counts=await boards.diagnostic();
+    if(!counts){
+      console.log('Liste kontrolü başarısız • '+boards.status+' • Doğrulama olmadan yeni alım yapılmaz.');
+      process.exitCode=1;return;
+    }
+    console.log('Listeler okundu • Hareketliler '+counts.movers+' • Popülerler '+counts.trending+' • Ortak '+counts.both);
+    return;
+  }
   if(process.argv.includes('--check')){
     console.log(JSON.stringify({mode:'LIVE PAPER ONLY',journalExists:existsSync(path),telegramConfigured:!!(process.env.TELEGRAM_BOT_TOKEN&&process.env.TELEGRAM_CHAT_ID),paidApis:false}));return;
   }
@@ -148,7 +173,7 @@ async function run(){
     if(preview){console.log(formatPreview(previewHunter(rows)));return;}
     const state=restoreJournal(rows,{historical:process.argv.includes('--compare')});
     state.lab?.standardOnly();
-    console.log('V1.12 • Kayıt sayısı',state.snapshots,'• İlk oturum',new Date(state.header.startedAt).toISOString());
+    console.log('V1.13 • Kayıt sayısı',state.snapshots,'• İlk oturum',new Date(state.header.startedAt).toISOString());
     if(process.argv.includes('--cap-coverage')&&state.lab){
       console.log(formatCapWindow(state.lab.capReport(111),true));
     }
@@ -214,7 +239,8 @@ async function run(){
     engine.markUnavailable(mint,ts);lab?.missing(mint,ts);
   }
   async function sendReport(r,kind){
-    await notify('İlk pilot hesabı\n'+formatPaperReport(r,kind)+'\n\n'+formatLab(r.comparison));
+    await notify('İlk pilot hesabı\n'+formatPaperReport(r,kind)+'\n\n'+formatLab(r.comparison)+
+      '\nPumpFomo • '+boards.status+' • İstek '+boards.calls+'/1200');
     if(kind!=='stopped'){
       await notify(formatQuality(r.comparison,r.rpc,r.skipReasons)+'\n\n'+formatSocial(r.socials));
       if(r.comparison?.discovery.seen)await notify(formatDiscovery(r.comparison.discovery));
@@ -311,21 +337,24 @@ async function run(){
       }
       const s=live.snapshot;
       s.latencyMs=Math.max(s.latencyMs,s.ts-s.quoteTs);
+      await screenBoards(live,boards,active().has(s.mint),context.at(s.mint,s.ts,s.source).riskBlock===true);
+      if(stopped||Date.now()-lastPriceAt>120000)return;
+      if(Date.now()-header.startedAt>=period){finishWindow();return;}
       const blocked=context.at(s.mint,s.ts,s.source).riskBlock===true;
       s.contextRiskBlock=blocked||(!engine.positions.has(s.mint)&&s.ageMs>600000);
       append({type:'snapshot',snapshot:s,candidate:live.candidate,marker:live.marker,research:live.research});
       lab??=new Lab(s.solUsd,s.ts);
       const decisions=lab.observe(s,live.research,blocked);
       const hits=decisions.filter(d=>d.hit).map(d=>({name:d.name,...d.hit}));
-      if(s.mayhem===false)void reviewSocial(s.mint,live.candidate.metadataUri);
+      if(live.research.boardStatus==='both')void reviewSocial(s.mint,live.candidate.metadataUri);
       if(hits.length)void notify(formatHit(hits,socials.records.get(s.mint)));
       const trades=decisions.filter(d=>['buy','sell','partial'].includes(d.action));
-      if(trades.length)void notify(trades.map(d=>'V1.12 '+d.name+'\n'+formatPaperTrade(s.mint,d)+'\n'+formatSocialRow(socials.records.get(s.mint))).join('\n\n'));
+      if(trades.length)void notify(trades.map(d=>'V1.13 '+d.name+'\n'+formatPaperTrade(s.mint,d)+'\n'+formatSocialRow(socials.records.get(s.mint))).join('\n\n'));
       console.log(JSON.stringify({type:'paper-comparison',mint:s.mint,ts:s.ts,decisions}));
       markers.set(s.mint,live.marker);snapshots++;
       const result=engine.onSnapshot(s,live.research);console.log(JSON.stringify({type:'paper-decision',mint:s.mint,ts:s.ts,...result,activityComplete:live.activityComplete}));
       if(['buy','sell','partial'].includes(result.action))void notify('İlk pilot hesabı\n'+formatPaperTrade(s.mint,result)+'\n'+formatSocialRow(socials.records.get(s.mint)));
-      if(!active().has(c.mint)){
+      if(!active().has(c.mint)&&live.research.boardStatus!=='outside'){
         const next=revisit(live.candidate,s,Date.now());
         if(next)q.requeue(next,Date.now());
       }
@@ -344,7 +373,7 @@ async function run(){
     }
   }
   if(!state.ended&&Date.now()-header.startedAt<period)expire();
-  console.log('GEM Hunter V1.12 | SANAL TEST');console.log(JSON.stringify(report()));
+  console.log('GEM Hunter V1.13 | SANAL TEST');console.log(JSON.stringify(report()));
   if(Date.now()-header.startedAt>=period||state.ended){finishWindow();return;}
   process.once('SIGTERM',stop);process.once('SIGINT',stop);
   connect();interval=setInterval(()=>void tick(),12000);
