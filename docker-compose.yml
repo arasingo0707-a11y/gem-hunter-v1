@@ -1,7 +1,17 @@
 services:
   gem-hunter:
     build: .
-    container_name: gem-hunter-v1
     restart: unless-stopped
     env_file:
       - .env
+    volumes:
+      - discovery-data:/app/data
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+volumes:
+  discovery-data:

@@ -1,31 +1,65 @@
-# GEM Hunter V1 — paper trading build
+# GEM Hunter V1.2 — araştırma / paper trading
 
-Solana/Pump.fun token discovery, Telegram alerts and simulated paper positions only. This build does not sign transactions, submit real trades, or require a wallet/private key.
+**Gerçek işlem göndermez, cüzdan veya özel anahtar istemez.** Bu sürüm iki bağımsız moddan oluşur:
 
-## Setup
-1. Install Docker + Docker Compose, or Node.js 22.
-2. Copy .env.example to .env.
-3. Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID. Never commit .env or share the token.
-4. Run docker compose up -d --build.
-5. View logs with docker compose logs -f.
+- **Ücretsiz canlı keşif:** PumpPortal üzerinden yeni token ve migration bildirimlerini kaydeder. Saatlik Telegram durum raporu (isteğe bağlı). Alım/satım verilerine abone olmaz; gerçek veya sanal işlem açmaz.
+- **Paper replay:** kronolojik rezerv, risk ve maliyet snapshot'larını kullanarak $1000 başlangıç sanal sermayesiyle karşı-olgusal fill tahmini yapar. Bir demo veri dosyası dahildir; demo gerçek piyasa verisi değildir.
 
-## Strategy controls
-- Hard slippage ceiling: 7%. Entry and exit paper assumptions above 7% are rejected at startup.
-- Fees are applied on entry and exit separately. Defaults are estimates; set fee variables to match the actual route/provider.
-- Network and priority fees are included as fixed USD estimates.
-- Candidate score is a heuristic based on PumpPortal event fields; it is not an audit, rug-pull detector, or proof of a GEM.
-- Paper exits use trailing drawdown, maximum holding period and a take-profit checkpoint.
-- Sharp sell/price moves trigger a possible MEV/sandwich warning only. Public event data cannot reliably prove a sandwich attack or guarantee MEV protection.
-- marketCapSol is used as a rough price proxy, not an executable quote. Actual slippage, pool fees, migration and fills can differ.
+## Hemen ücretsiz test
 
-## Important limitations
-This is a test scaffold, not a production trading system. No wallet tracking, holder concentration analysis, independent token-security checks, executable route quotes, or seven-day historical validation is implemented. Observe a full seven-day paper period before considering any future live-trading work. Do not fund a bot wallet; live trading is not implemented.
+Node.js 22 (güncel 22.x) veya daha yeni:
 
-## Telegram
-Create a bot with @BotFather, put its token in .env, start a chat with it and set the chat ID. Keep credentials private.
-
-## Commands
-npm install
+```sh
 npm run build
 npm test
-npm start
+npm run demo
+```
+
+Bağımlılık yok, npm install gerekmez. Demo yalnızca yazılım kontrolüdür; geçmiş piyasa performansı değildir.
+
+## VPS / Docker ile ücretsiz keşif
+
+Docker ve Docker Compose kurulu sunucuda:
+
+```sh
+git clone https://github.com/arasingo0707-a11y/gem-hunter-v1.git
+cd gem-hunter-v1
+cp .env.example .env
+docker compose up -d --build
+docker compose logs -f
+```
+
+Node.js ile alternatif: `npm start`. Durmak için `docker compose down`.
+Veriler Docker named volume içinde, güne göre JSONL dosyalarında saklanır. Günlük dosya sınırı 25 MB; limit üzeri olaylar düşürülür ve health raporunda sayılır. Bir haftalık kayıttan sonra disk kullanımını kontrol edin. VPS ve Telegram henüz bu repodan kurulmuş değildir. Telegram için BotFather'dan kendi botunuzu açıp chat ID ve token'ı yalnızca VPS'teki .env dosyasına yazın; GitHub'a veya sohbete göndermeyin. Secret içeren .env Git ve Docker build kapsamı dışındadır.
+
+PumpPortal'ın güncel belgesinde newToken/migration ücretsiz; token/account trade akışı 10.000 mesaj başına 0.01 SOL ücretlidir ve API anahtarı gerektirir (23 Aralık 2026). Bu sürüm ücretli akışı içermez. Kaynak: https://pumpportal.fun/data-api/real-time/
+
+## Model ve sınırlamalar
+
+- $1000 / varsayımsal başlangıç SOL/USD 150 = 6.6667 sanal SOL. Pozisyon boyutu anlık snapshot SOL/USD ile $20, maksimum 5 açık işlem. Sermaye SOL olarak muhasebeleştirilir. USD değerleri son bildirilen SOL/USD ile gösterilir. Başlangıç kuru canlı bir fiyat değildir.
+- Sadece SOL eşli, migration öncesi varsayımsal sabit çarpım bonding curve modeli: virtual rezervlerden fiyat etkisi, real rezervlerden satış/alım kapasitesi kontrolü. Market cap fiyat olarak kullanılmaz. PumpSwap/migration, diğer token programları ve farklı pair'ler desteklenmez.
+- Curve, sağlayıcı, network, priority, tip ve token account maliyetlerinin her biri açıkça girilir; alış/satış ayrı. Demo curve %1.25, sağlayıcı %0.5 yalnızca örnek varsayımdır; kaynağın gerçek ücretini ve blok-0 ücretini doğrulamak gerekir. Güncel ücretler: https://pump.fun/docs/fees ve https://pumpportal.fun/fees/. Ücretli veri akışı eklenirse tüketim bedeli ayrıca araştırma performansına düşülmelidir.
+- Volatilite ve gecikmeyle değişen fiyat kayması + rezerv bazlı fiyat etkisi; gereken tolerans %7'yi aşarsa fill yok. Satış yapılamıyorsa açık pozisyonu kârla kapanmış saymaz. Eksik/taze olmayan quote ile alım yok.
+- En az 60 saniyelik token, oluşturma bloğu dışında olduğuna dair veri, mint/freeze yetkileri, token programı, top-10 konsantrasyon ve yaratıcı satış riski için olumlu snapshot gerekir. Yüksek risk veya bilinmeyen veri yeni pozisyonu engeller. Bu alanlar henüz RPC'den otomatik toplanmaz, hiçbir token güvenli ilan edilmez.
+- Puan: alıcı sayısı, alış/satış hacmi, momentum, erken cüzdan hareketi, geçmiş kapanmış pozisyon örnekleri. WalletBook yalnız kronolojik, ücret dahil kapalı örneklerden geçmiş skoru oluşturur. Aynı mint tekrar sayılmaz, henüz sonlanmamış örnekler sayılmaz. Canlı cüzdan P&L ve cluster analizi yoktur.
+- Hipotetik %30 fiyat artışında masraflar sonrası en az %8 potansiyel eşiği. Bu gelecek getiri tahmini değildir. %100 net artışta yarı pozisyon örneği, kalan için momentum ve trailing kontrolü. Zarar eşiği, günlük/toplam portföy düşüşü ve yeniden giriş beklemesi. %35 zarar eşiği veya portföy limiti gerçekleşen zararı garanti etmez; likidite yoksa satış yapılamayabilir.
+- MEV riski input'tan gelir. Riskli/bilinmeyen veride alım yok; açık pozisyonda tahmini satış denenir. Bu MEV tespiti değildir; gerçek emir, özel relay, sandwich önleme veya atomik işlem yok.
+- Rezervler sonraki satırda piyasa gözlemi olarak kabul edilir, simülasyonun kendi önceki fill'lerinin tüm piyasa üzerindeki etkisi taşınmaz. Fee, rezerv, quote ve risk alanları bağımsız biçimde on-chain doğrulanmadığı sürece replay gerçek piyasa performansı diye raporlanamaz.
+- Açık pozisyon fiyatı 120 saniye boyunca güncellenmezse sonraki piyasa olayı geldiğinde mark sıfıra indirilir; bu muhafazakâr muhasebe, gerçek zarar/kapanış değildir.
+
+## Veri sözleşmesi / replay
+
+`npm run replay -- /path/to/snapshots.jsonl`
+
+`fixtures/demo.jsonl` format örneğidir. Her satırın ts alanı epoch ms, sıralı olmalı. `source` ya `synthetic` ya `observed-snapshot`; ikisi aynı çalışmada karıştırılmaz. observed-snapshot etiketi tek başına doğrulama değildir.
+
+Snapshot alanları: mint, ts, quoteTs, solUsd, venue, migrated, sameCreationBlock, ageMs, vSol/vToken (virtual reserves, SOL ve token), realSol/realToken (gerçek rezerv), volatility/adverseMove (oran, ör. .02), latencyMs, mevRisk; fees (curve/provider oran, diğerleri SOL); risk; activity (uniqueBuyers, uniqueSellers, buySol, sellSol, momentum). Wallet-buy ve wallet-sample kayıtları için örnek format ve doğrulama `src/wallets.mjs` içindedir. fee ve risk alanlarını uydurmayın. Raw discovery kayıtları replay snapshot'ı değildir.
+
+## Yedi günlük doğrulama kapısı — HENÜZ BAŞLAMADI
+
+1. Ücretsiz keşif akışının bağlantı, kayıt ve Telegram kontrolü.
+2. İşlem akışı, mint/pool doğrulama, doğrulanmış fee/quote ve cüzdan geçmişi entegrasyonu; her servis için ayrı bütçe/onay. Quote/migration kapsamı olmadan paper testi başlamaz.
+3. 7 tam gün kronolojik paper kayıtları: işlem ve ret sayısı, net SOL/USD sonuç, ücret/veri maliyeti, max drawdown, başarısız çıkış, unpriced pozisyonlar, veri kapsaması, gecikme.
+4. Ücret/gecikme/slippage stres testi ve görülmemiş ikinci örneklem. 7 gün tek başına kârlılık kanıtı değildir.
+
+Bu sürüm gerçek para ile işlem açamaz. Canlı quote/RPC cüzdan ve güvenlik adaptörleri ile uzun ömürlü paper hesap durumu henüz yok; replay tekrar çalıştırılabilir, keşif kayıtları kalıcıdır. Bu aşamada cüzdana para yatırmayın.

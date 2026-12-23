@@ -1,9 +1,8 @@
 FROM node:22-alpine
 WORKDIR /app
-COPY package*.json ./
-RUN npm install
-COPY tsconfig.json ./
+COPY package.json ./
 COPY src ./src
-RUN npm run build
-ENV NODE_ENV=production
-CMD ["npm", "start"]
+COPY fixtures ./fixtures
+RUN mkdir /app/data && chown -R node:node /app
+USER node
+CMD ["npm","start"]

@@ -1,0 +1,76 @@
+// Live FREE discovery/recording only. No paid trade subscriptions and no orders.
+import {appendFileSync, mkdirSync, statSync} from 'node:fs';
+import {join} from 'node:path';
+const dir=process.env.DATA_DIR||'data';
+mkdirSync(dir,{recursive:true,mode:0o700});
+const limit=Number(process.env.MAX_DAILY_RECORD_MB||25)*1024*1024;
+if(!Number.isFinite(limit)||limit<=0||limit>500*1024*1024)throw Error('Invalid data limit');
+if(process.env.PAPER_TRADING==='false')throw Error('Live trading is not implemented');
+const url='wss://pumpportal.fun/api/data';
+let socket,timer,stopped=false,wait=1000,count=0,dropped=0,errors=0,lastEvent=0,connects=0;
+const seen=new Set();
+let date='',path='',size=0;
+function write(event){
+  const d=new Date().toISOString().slice(0,10);
+  if(d!==date){date=d;path=join(dir,'discovery-'+date+'.jsonl');try{size=statSync(path).size;}catch{size=0;}}
+  const line=JSON.stringify(event)+'\n';const bytes=Buffer.byteLength(line);
+  if(size+bytes>limit){dropped++;return;}
+  appendFileSync(path,line,{mode:0o600});size+=bytes;
+}
+function record(e){
+  if(!e||typeof e!=='object'||typeof e.mint!=='string'||!e.mint||e.mint.length>64)return;
+  const isCreate=e.txType==='create',isMigration=e.txType==='migration'||e.txType==='migrate';
+  if(!isCreate&&!isMigration)return;
+  const key=(e.signature||e.mint)+':'+e.txType;
+  if(seen.has(key))return;
+  seen.add(key);
+  if(seen.size>20000)seen.delete(seen.values().next().value);
+  count++;lastEvent=Date.now();
+  write({type:'discovery',receivedAt:lastEvent,source:'pumpportal-free',event:e});
+}
+function summary(){return {mode:'WATCH ONLY — no paper fills',uptimeSeconds:Math.round(process.uptime()),connects,events:count,dropped,errors,lastEvent:lastEvent?new Date(lastEvent).toISOString():null,connected:socket?.readyState===WebSocket.OPEN};}
+async function notify(message){
+  const token=process.env.TELEGRAM_BOT_TOKEN,chat=process.env.TELEGRAM_CHAT_ID;
+  if(!token||!chat)return;
+  try{
+    const r=await fetch('https://api.telegram.org/bot'+token+'/sendMessage',{
+      method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({chat_id:chat,text:message}),signal:AbortSignal.timeout(8000)});
+    if(!r.ok)console.warn('Telegram HTTP',r.status);
+  }catch{console.warn('Telegram delivery failed');}
+}
+function connect(){
+  if(stopped)return;
+  socket=new WebSocket(url);
+  socket.addEventListener('open',()=>{
+    connects++;console.log('Connected: free discovery stream; no paper fills');
+    socket.send(JSON.stringify({method:'subscribeNewToken'}));
+    socket.send(JSON.stringify({method:'subscribeMigration'}));
+    // reset backoff only after connection remains open
+    const active=socket;setTimeout(()=>{if(socket===active&&active.readyState===WebSocket.OPEN)wait=1000;},30000).unref();
+  });
+  socket.addEventListener('message',async ({data})=>{
+    try{
+      const raw=typeof data==='string'?data:await data.text();
+      if(raw.length>65536){dropped++;return;}
+      record(JSON.parse(raw));
+    }catch{errors++;}
+  });
+  socket.addEventListener('error',()=>{errors++;console.warn('WebSocket error');});
+  socket.addEventListener('close',()=>{
+    if(stopped)return;
+    const delay=wait+Math.floor(Math.random()*500);wait=Math.min(wait*2,60000);
+    timer=setTimeout(connect,delay);
+  });
+}
+if(process.argv.includes('--check')){console.log(JSON.stringify({mode:'WATCH ONLY',dataDirectory:dir,limitBytes:limit,telegramConfigured:!!(process.env.TELEGRAM_BOT_TOKEN&&process.env.TELEGRAM_CHAT_ID)}));}
+else {
+  connect();
+  const interval=setInterval(()=>{
+    const text=JSON.stringify(summary());console.log(text);
+    try{write({type:'health',receivedAt:Date.now(),...summary()});}catch{errors++;}
+    void notify('GEM Hunter — ücretsiz izleme özeti\n'+text);
+  },3600000);
+  function stop(){stopped=true;clearInterval(interval);clearTimeout(timer);socket?.close();console.log(JSON.stringify(summary()));process.exit(0);}
+  process.once('SIGTERM',stop);process.once('SIGINT',stop);
+}

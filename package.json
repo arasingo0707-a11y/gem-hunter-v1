@@ -1,15 +1,14 @@
 {
   "name": "gem-hunter-v1",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
-  "description": "Solana token discovery and fee-aware paper-trading monitor",
+  "type": "module",
+  "engines": { "node": ">=22" },
   "scripts": {
-    "dev": "tsx watch src/index.ts",
-    "build": "tsc -p tsconfig.json",
-    "start": "node dist/index.js",
-    "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/*.test.ts"
-  },
-  "dependencies": { "dotenv": "^16.4.7", "ws": "^8.18.0" },
-  "devDependencies": { "@types/node": "^22.10.2", "@types/ws": "^8.5.13", "tsx": "^4.19.2", "typescript": "^5.7.2" }
+    "build": "node --check src/engine.mjs && node --check src/feed.mjs && node --check src/replay.mjs && node --check src/wallets.mjs",
+    "test": "node --test",
+    "start": "node --env-file-if-exists=.env src/feed.mjs",
+    "replay": "node src/replay.mjs",
+    "demo": "node src/replay.mjs fixtures/demo.jsonl"
+  }
 }
