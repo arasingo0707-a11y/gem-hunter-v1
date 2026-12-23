@@ -61,8 +61,8 @@ export function formatPaperTrade(mint,r){
 }
 
 export function formatLab(lab){
-  if(!lab)return 'V1.8 ilk yeni gözlemi bekliyor.';
-  const lines=['GEM Hunter V1.8 | Sanal karşılaştırma',date(lab.startedAt)+' itibarıyla • Her hesap 1.000 $',
+  if(!lab)return 'V1.9 ilk yeni gözlemi bekliyor.';
+  const lines=['GEM Hunter V1.9 | Sanal karşılaştırma',date(lab.startedAt)+' itibarıyla • Her hesap 1.000 $',
     lab.uniqueMints+' coin • '+lab.samples+' gözlem • Uygun zaman '+lab.eligibleAge,
     'Doğrulanan dağılım '+lab.actualDistribution+' • Üst sınır kullanılan '+lab.upperBound,
     'Eksik işlem geçmişi '+lab.missingActivity+' • Fiyat kıyası yok '+lab.missingPriceChange,
@@ -93,7 +93,7 @@ const detailLabels={
 const translated=k=>Object.hasOwn(detailLabels,k)?detailLabels[k]:'belirsiz';
 export function formatHit(hits){
   const first=hits[0];
-  const lines=['GEM Hunter V1.8 | Ret sonrası fiyat hareketi',first.mint,
+  const lines=['GEM Hunter V1.9 | Ret sonrası fiyat hareketi',first.mint,
     'Gözlem '+date(first.ts)+' • Türkiye saati'];
   for(const h of hits){
     const {observed,unknown,reserve,share,measured,activityReady,comparisonReady}=h.detail;
@@ -111,10 +111,10 @@ export function formatHit(hits){
 }
 
 export function formatQuality(lab,rpc,skips={}){
-  const lines=['GEM Hunter V1.8 | Veri kalitesi'];
+  const lines=['GEM Hunter V1.9 | Veri kalitesi'];
   const q=lab?.quality;
   if(q){
-    lines.push('V1.8 gözlem '+q.samples+' • Genişletilen tarama '+q.expanded+' • Tamamlanan '+q.recovered,
+    lines.push('V1.8 ve sonrası gözlem '+q.samples+' • Genişletilen tarama '+q.expanded+' • Tamamlanan '+q.recovered,
       'Fiyat kıyası yok • İlk ölçüm '+q.first+' • Önceki ölçüm kullanılamadı '+q.expired);
     for(const [k,v] of Object.entries(q.issues))lines.push('• '+translated(k)+' '+v);
     lines.push('Giriş retleri • V1.7 başlangıcından bu yana');
@@ -135,5 +135,48 @@ export function formatQuality(lab,rpc,skips={}){
       'Diğer hatalar '+['network','invalid','rpc','http'].reduce((n,k)=>n+(o[k]??0),0),
       'Hesap yanıtı alınamadı '+(skips['rpc-state-missing']??0)+' • Durum doğrulanamadı '+(skips['state-unavailable']??0));
   }
+  return lines.join('\n');
+}
+
+const studyLabels={
+  breadth:'En az 5 farklı alıcı',inflow:'Alım hacmi satışın 1,5 katını aştı',
+  rising:'Fiyat yükseliyor',creatorSale:'Kurucu satışı',
+  concentrated:'Ölçülen ilk 10 payı %35 üzeri',repeat:'Geçmişte öne çıkan alıcı',
+  pastCrash:'Kurucunun önceki coininde en az %50 düşüş'
+};
+export function formatDiscovery(d,detail=false){
+  const lines=['GEM Hunter V1.9 | Erken davranış analizi'];
+  if(!d?.seen)return lines.concat('İlk uygun V1.9 gözlemi bekleniyor.').join('\n');
+  lines.push('İzlenen '+d.seen+' coin • MCAP hesaplanan '+d.withSupply,
+    'Sonuç ölçümü • 3–6 dk içindeki ilk SOL fiyatı');
+  const ratio=g=>g.settled?g.doubled+'/'+g.settled:'—';
+  const group=(title,g,keys)=>{
+    lines.push('',title+' • '+g.total+' coin',
+      'Ölçülen '+g.settled+' • Henüz ölçülemeyen '+g.unknown,
+      'En az 2x '+g.doubled+' • Düşen '+g.down+' • En az %50 düşen '+g.halved,
+      'Ara fiyat görülen '+g.followed+' • 2x / 5x / 10x / 50x gören '+g.peaks.join(' / '));
+    if(g.total)lines.push('2x görüp başlangıcın altına inen '+g.faded+' • %20 düşüp toparlanan '+g.recovered);
+    if(detail)lines.push('En az bir kez yarıya düşen '+g.hitHalf);
+    if(!g.total)return;
+    for(const k of keys){
+      const x=g.parts[k];
+      lines.push(studyLabels[k]+' • Var '+ratio(x.yes)+' • Yok '+ratio(x.no)+' • Belirsiz '+x.unknown);
+      if(detail){
+        for(const [label,row] of [['Var',x.yes],['Yok',x.no]]){
+          if(row.total)lines.push('  '+label+' • İzlenen '+row.followed+'/'+row.total+' • 5x / 10x / 50x '+row.peaks.join(' / ')+
+            ' • Ölçümde yarıya düşen '+(row.settled?row.halved+'/'+row.settled:'—')+' • Sonuç yok '+row.unknown);
+        }
+      }
+    }
+  };
+  lines.push('Var ve Yok sütunları • Ölçümde en az 2x / ölçülen');
+  group('İlk 120 saniye',d.early,detail?Object.keys(studyLabels):['breadth','inflow']);
+  group('İlk 15–20 bin $ MCAP gözlemi',d.band,detail?Object.keys(studyLabels):['rising','concentrated']);
+  group('İlk erken alıcı grubu',d.buyers,['repeat']);
+  lines.push('Sonucu ölçülen cüzdan '+d.wallets+' • İzleme adayı '+d.candidates);
+  for(const w of d.leaders)lines.push(w.wallet+' • 2x '+w.hits+'/'+w.n+' • Yarıya düşen '+w.halved);
+  const x=d.buyers.parts.repeat;
+  if(x.yes.settled<30||x.no.settled<30)lines.push('Cüzdan karşılaştırması için örnek az. Gözlem sürüyor.');
+  lines.push('Gruplar örtüşebilir. Fiyat hareketi cüzdan kârını göstermez. Bu analiz alım başlatmaz.');
   return lines.join('\n');
 }

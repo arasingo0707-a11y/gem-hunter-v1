@@ -140,6 +140,8 @@ test('16+3 signatures produce 19 verified samples with no duplicated wallet',asy
   const reader=historyReader();
   const r=await observeCandidate(candidate,60,{ts:ts-30000,spot:.0001},{reader,limit:16,clock:()=>ts});
   assert.deepEqual(reader.calls,[16,12,1]);assert.equal(r.activityComplete,true);
+  assert.equal(r.research.version,19);assert.equal(r.research.creator,creator);
+  assert.equal(r.research.supply,1000000);
   assert.equal(r.research.trades.length,19);assert.equal(r.snapshot.activity.uniqueBuyers,1);
   assert.equal(r.research.comparison,'ready');assert.equal(r.research.expanded,true);
 });

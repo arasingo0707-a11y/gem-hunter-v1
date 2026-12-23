@@ -64,7 +64,7 @@ export function decodeState(candidate,accounts){
   // could theoretically be controlled by one entity. Public largest-accounts RPC is disabled.
   const upper=Number((supply-vaultTokens)*1000000n/supply+1n)/1e6;
   return {vSol:Number(vs)/1e9,vToken:Number(vt)/10**dec,realSol:Number(rs)/1e9,realToken:Number(rt)/10**dec,
-    migrated:complete===1,creator,decimals:dec,top10Upper:Math.min(1,upper),
+    migrated:complete===1,creator,decimals:dec,supply:Number(supply)/10**dec,top10Upper:Math.min(1,upper),
     risk:{mintAuthorityDisabled:m.readUInt32LE(0)===0,freezeAuthorityDisabled:m.readUInt32LE(46)===0,supportedTokenProgram:true,top10Share:Math.min(1,upper)}};
 }
 function tokenDelta(t,keys,account,mint){
@@ -216,7 +216,7 @@ export async function observeCandidate(candidate,price,previous,{reader=new RpcR
   const adverse=volatility;
   const observedMevProxy=activity.complete&&volatility!==null?volatility>.10||activity.sellSol>activity.buySol*2:null;
   return {status:'snapshot',candidate,activityComplete:activity.complete,
-    research:{version:18,expanded:page.limit===28,historyIssue:activity.issue??null,
+    research:{version:19,creator:state.creator,supply:state.supply,expanded:page.limit===28,historyIssue:activity.issue??null,
       comparison:move!==null?'ready':previous?'expired':'first',distribution:owners,censusUnavailable,trades:activity.complete?activity.trades:null},marker:{ts,spot},
     snapshot:{type:'snapshot',source:'observed-snapshot',mint:candidate.mint,ts,quoteTs,
       venue:'pump-sol-curve',migrated:state.migrated,sameCreationBlock:res.context.slot<=candidate.slot,

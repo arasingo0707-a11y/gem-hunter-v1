@@ -1,13 +1,13 @@
-# GEM Hunter V1.8 | Veri kalitesi ve ret takibi
+# GEM Hunter V1.9 | Erken alıcılar ve fiyat davranışı
 
-Yalnızca simülasyon çalışır. Program emir göndermez, özel anahtar istemez ve ücretli veri akışı açmaz. Mevcut yedi günlük pilotun bitiş tarihi değişmez. İlk pilot hesabı kayıtlı bakiyesi ve eski karar kurallarıyla devam eder. Tarama hızı ve veri kapsamı değiştiği için güncelleme öncesi ve sonrası gözlemler farklı olabilir.
+Yalnızca simülasyon çalışır. Program emir göndermez, özel anahtar istemez ve ücretli veri akışı açmaz. Mevcut yedi günlük pilotun bitiş tarihi değişmez. İlk pilot hesabı kayıtlı bakiyesi ve eski karar kurallarıyla devam eder. V1.9 mevcut gözlemleri kullanır. Üç karşılaştırma hesabının giriş ve çıkış kuralları aynı kalır.
 
 ## Çalışan Docker pilotunu güncelleme
 
 Sunucuda proje klasöründen çalıştırın.
 
 ```sh
-git pull --ff-only origin main && sh upgrade-v18.sh
+git pull --ff-only origin main && sh upgrade-v19.sh
 ```
 
 Komut imajı oluşturur, mevcut kayıtları kontrol eder ve V1.7 ile başlayan karşılaştırmanın özetini ve kayıtlı ilk 2x gözleminin ret nedenlerini gösterir. Sonra pilotu kısa süre durdurur, ana dizininizde gem-hunter-backup ile başlayan özel bir klasöre günlük yedeği alır ve aynı veri biriminden yeniden başlatır. Bu sırada Telegram durdurma mesajı gelebilir. Eski ve yeni botu aynı anda açmayın. Hata olursa kayıtları, .env dosyasını ve kilidi silmeyin. Durumu kontrol etmek için aşağıdaki komutları kullanın.
@@ -18,6 +18,32 @@ docker compose logs --tail 10 gem-hunter
 ```
 
 Güncelleme sonrasında geçmişi yeniden incelemek için `docker compose exec -T gem-hunter npm run paper:compare` komutunu kullanın. Komut dosyaya yazmaz. Eski raporlardaki eksik cüzdan verilerini geriye dönük üretmez. Geçmişte yalnızca o sırada izlenen coinlerden alınmış örnekler vardır. Takibi kesilen pozisyonların çıkışları belirsiz kalabilir.
+
+## V1.9 gözlem raporu
+
+Saatlik Telegram özetlerine erken davranış analizi eklenir. Tüm grupları ve karşılaştırmaları görmek için şu komutu kullanın.
+
+```sh
+docker exec gem-hunter-v1-gem-hunter-1 npm run paper:status
+```
+
+Araştırma yalnız V1.9 ile gelen kayıtlarda başlar. Zincirden okunan toplam arz ve kurucu adresi artık bu kayıtlara eklenir. Eski sürümlerde eksik olan alanlar tahmin edilmez. Eski hesaplar ve V1.9 gözlemleri aynı günlükten yeniden oluşturulur. Ek RPC isteği, özel anahtar veya ücretli hizmet gerekmez. Bu analiz sanal hesapların puanlarını ve limitlerini değiştirmez.
+
+### Hangi zamanlar karşılaştırılır?
+
+Her grupta coin başına tek başlangıç fiyatı saklanır. Bir coin birkaç grupta bulunabilir. Grupların sayılarını toplamayın.
+
+- **İlk 120 saniye** içinde alınan ilk geçerli gözlem, işlem geçmişi eksik olsa bile sayılır.
+- **15–20 bin dolar** aralığına ilk 10 dakikada denk gelen ilk geçerli gözlem alınır. Tahmini MCAP, SOL cinsinden anlık token fiyatının toplam arz ve SOL/USD kuru ile çarpımıdır. İki gözlem arasında atlanan fiyatlar tahmin edilmez.
+- **İlk erken alıcı grubu** ilk 120 saniyede karşılaşılan, bir dakikalık işlem verisi tam olan ve kurucu dışında en az bir doğrulanan alıcı içeren ilk gözlemdir. Aynı adres bir kez sayılır. Alım anındaki gerçekleşmiş maliyet bilinmez. Fiyat referansı grubun gözlendiği andır.
+
+Yalnızca Pump SOL eğrisinde, oluşturma bloğundan sonraki en fazla 30 saniyelik fiyatlar kullanılır. Başlangıçtan sonraki altı dakikada örneklenen 2x, 5x, 10x ve 50x seviyeleri iç içedir. Sonuç için 3–6 dakika arasındaki ilk geçerli fiyatın başlangıç fiyatına oranı sabitlenir. Bir coin önce 2x görüp ölçüm anında başlangıcın altına inebilir veya en az %20 düşüp başlangıca dönebilir. Sonuçtan sonra gelen fiyatlar bu iki sınıfı değiştirmez. Tüm oranlar SOL cinsindendir. Ölçülemeyen sonuçlar ayrı tutulur. Yoğun işlem gören coinlerde veri kesintileri, kısa izleme süresi ve PumpSwap geçişi sonuçları yanlı hale getirebilir.
+
+### Cüzdanlar ve davranışlar
+
+En az beş farklı coinde zamanlı sonucu bulunan ve bunların en az %60'ında sonuç ölçümünde 2x veya üzeri fiyat gözlenen erken alıcılar izleme adayıdır. Aday listesinde ilk üç adres gösterilir. Yeni coin için yalnız o coin oluşturulmadan önce öğrenilen sonuçlar geçerlidir. Geçmiş başarı durumu her yeni başlangıç gözleminde sabitlenir. Sonradan adaylıktan çıkan cüzdanın eski etiketleri değişmez. Yeni adayların sonraki coinlerde nasıl sonuç verdiği aday gözlenmeyen grupla karşılaştırılır. İki gruptan herhangi birinde 30'dan az ölçüm varken örnek az uyarısı görünür. Bu deneme eşikleri başarı kanıtı sağlamaz ve otomatik alım açmaz.
+
+Ayrıntılı rapor ayrıca farklı alıcı sayısını, SOL alım ve satım hacimlerini, fiyat yönünü, kurucu satışını, doğrulanmış ilk on adres payını ve kurucunun daha önceki bir coinindeki en az %50 düşüşü inceler. Her koşul için **Var** ve **Yok** yanında sonuç anında en az 2x görülen coin sayısı ve toplam ölçüm sayısı bulunur. Örneğin 2/12, ölçülen 12 coinin ikisinin o anda en az 2x olmasıdır. Eksik veri **Belirsiz** olarak gösterilir. Sonraki satırlarda ara zirveler ve kayıplar da ayrılır. Birden fazla adres tek kişiye ait olabilir. Cüzdanın gerçekten sattığı, kâr ettiği veya sosyal ilgiyi temsil ettiği varsayılmaz. Kapanmış işlemlere dayanan eski cüzdan sayacı bağımsızdır.
 
 ## V1.8 raporlarını okuma
 

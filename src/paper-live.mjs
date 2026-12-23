@@ -8,7 +8,7 @@ import {pubkey,decode58,RpcReader} from './forensics.mjs';
 import {collectContext,ContextBook} from './context.mjs';
 import {RpcStats} from './quality.mjs';
 import {Lab} from './lab.mjs';
-import {formatQuality,formatHit,formatLab,formatPaperReport,formatPaperTrade} from './report-tr.mjs';
+import {formatDiscovery,formatQuality,formatHit,formatLab,formatPaperReport,formatPaperTrade} from './report-tr.mjs';
 const cap=160*1024*1024,period=7*86400000;
 export const pilotConfig=referenceSolUsd=>({startingUsd:1000,referenceSolUsd,maxOpen:2,maxQuoteAgeMs:30000});
 export function restoreJournal(rows,{historical=false}={}){
@@ -26,10 +26,10 @@ export function restoreJournal(rows,{historical=false}={}){
       r.marker?.ts!==r.snapshot.ts)throw Error('Invalid paper journal record');
     const s={...r.snapshot};
     if(!Number.isFinite(s.ts)||s.ts<engine.lastTs||s.ts<=(engine.seenTs.get(s.mint)??0))throw Error('Invalid journal order');
-    if([17,18].includes(r.research?.version)||historical){
+    if([17,18,19].includes(r.research?.version)||historical){
       lab??=new Lab(historical?header.referenceSolUsd:s.solUsd,historical?header.startedAt:s.ts);
       lab.observe(s,r.research,context.at(s.mint,s.ts,s.source).riskBlock===true);
-    }else if(lab)throw Error('Missing V1.8 data after upgrade');
+    }else if(lab)throw Error('Missing V1.9 data after upgrade');
     s.contextRiskBlock=context.at(s.mint,s.ts,s.source).riskBlock===true||(!engine.positions.has(s.mint)&&s.ageMs>600000);
     engine.onSnapshot(s);candidates.set(s.mint,r.candidate);markers.set(s.mint,r.marker);snapshots++;
   }
@@ -119,15 +119,17 @@ async function run(){
     if(end<0||process.argv.includes('--validate')&&end!==raw.length-1)throw Error('Incomplete journal');
     const rows=raw.slice(0,end).split('\n').map(JSON.parse);
     const state=restoreJournal(rows,{historical:process.argv.includes('--compare')});
-    console.log('V1.8 • Kayıt sayısı',state.snapshots,'• İlk oturum',new Date(state.header.startedAt).toISOString());
+    console.log('V1.9 • Kayıt sayısı',state.snapshots,'• İlk oturum',new Date(state.header.startedAt).toISOString());
     if(process.argv.includes('--compare')&&state.lab){
       console.log('Geçmiş kayıtların sanal tekrarı');
       console.log(formatLab(state.lab.report()));
+      console.log(formatDiscovery(state.lab.report().discovery,true));
     }
     if(status){
       const lab=state.lab?.report();
       console.log(formatLab(lab));
       console.log(formatQuality(lab));
+      console.log(formatDiscovery(lab?.discovery,true));
       for(const hits of lab?.highlights??[]){
         if(hits!==state.lab.firstHit)console.log(formatHit(hits));
       }
@@ -176,7 +178,10 @@ async function run(){
   }
   async function sendReport(r,kind){
     await notify('İlk pilot hesabı\n'+formatPaperReport(r,kind)+'\n\n'+formatLab(r.comparison));
-    if(kind!=='stopped')await notify(formatQuality(r.comparison,r.rpc,r.skipReasons));
+    if(kind!=='stopped'){
+      await notify(formatQuality(r.comparison,r.rpc,r.skipReasons));
+      if(r.comparison?.discovery.seen)await notify(formatDiscovery(r.comparison.discovery));
+    }
   }
   function stop(){
     if(stopped)return;stopped=true;clearTimeout(reconnect);clearInterval(interval);clearInterval(health);
@@ -257,7 +262,7 @@ async function run(){
       const hits=decisions.filter(d=>d.hit).map(d=>({name:d.name,...d.hit}));
       if(hits.length)void notify(formatHit(hits));
       const trades=decisions.filter(d=>['buy','sell','partial'].includes(d.action));
-      if(trades.length)void notify(trades.map(d=>'V1.8 '+d.name+'\n'+formatPaperTrade(s.mint,d)).join('\n\n'));
+      if(trades.length)void notify(trades.map(d=>'V1.9 '+d.name+'\n'+formatPaperTrade(s.mint,d)).join('\n\n'));
       console.log(JSON.stringify({type:'paper-comparison',mint:s.mint,ts:s.ts,decisions}));
       markers.set(s.mint,live.marker);snapshots++;
       const result=engine.onSnapshot(s);console.log(JSON.stringify({type:'paper-decision',mint:s.mint,ts:s.ts,...result,activityComplete:live.activityComplete}));
@@ -281,7 +286,7 @@ async function run(){
     }
   }
   if(!state.ended&&Date.now()-header.startedAt<period)expire();
-  console.log('GEM Hunter V1.8 | SANAL TEST');console.log(JSON.stringify(report()));
+  console.log('GEM Hunter V1.9 | SANAL TEST');console.log(JSON.stringify(report()));
   if(Date.now()-header.startedAt>=period||state.ended){finishWindow();return;}
   process.once('SIGTERM',stop);process.once('SIGINT',stop);
   connect();interval=setInterval(()=>void tick(),12000);

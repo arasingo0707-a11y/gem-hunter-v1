@@ -1,13 +1,13 @@
 {
   "name": "gem-hunter-v1",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "build": "node --check src/engine.mjs && node --check src/feed.mjs && node --check src/replay.mjs && node --check src/wallets.mjs && node --check src/context.mjs && node --check src/context-cli.mjs && node --check src/risk-context.mjs && node --check src/forensics.mjs && node --check src/forensics-cli.mjs && node --check src/live-data.mjs && node --check src/paper-live.mjs && node --check src/launcher.mjs && node --check src/telegram-check.mjs && node --check src/report-tr.mjs && node --check src/lab.mjs && node --check src/quality.mjs && sh -n upgrade-v17.sh && sh -n upgrade-v18.sh",
+    "build": "node --check src/engine.mjs && node --check src/feed.mjs && node --check src/replay.mjs && node --check src/wallets.mjs && node --check src/context.mjs && node --check src/context-cli.mjs && node --check src/risk-context.mjs && node --check src/forensics.mjs && node --check src/forensics-cli.mjs && node --check src/live-data.mjs && node --check src/paper-live.mjs && node --check src/launcher.mjs && node --check src/telegram-check.mjs && node --check src/report-tr.mjs && node --check src/lab.mjs && node --check src/quality.mjs && node --check src/discovery.mjs && sh -n upgrade-v19.sh && sh -n upgrade-v17.sh && sh -n upgrade-v18.sh",
     "test": "node --test",
     "start": "node --env-file-if-exists=.env src/launcher.mjs",
     "replay": "node src/replay.mjs",

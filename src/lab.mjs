@@ -1,4 +1,5 @@
 // Independent paper accounts. Identical inputs, no signing or order endpoints.
+import {Discovery} from './discovery.mjs';
 import {Engine} from './engine.mjs';
 import {explainSkip} from './quality.mjs';
 import {WalletBook} from './wallets.mjs';
@@ -84,6 +85,7 @@ export class Lab {
   constructor(referenceSolUsd,startedAt){
     this.startedAt=startedAt;
     this.wallets=new MatchedWallets();
+    this.discovery=new Discovery();
     this.highlights=[];
     this.quality={samples:0,expanded:0,recovered:0,first:0,expired:0,issues:{}};
     this.mints=new Set();
@@ -102,7 +104,8 @@ export class Lab {
     const share=extra?.distribution?.share;
     const measured=Number.isFinite(share)&&share>=0&&share<=1&&share<=s.risk.top10Share;
     if(measured)s.risk.top10Share=share;
-    if(extra?.version===18){
+    this.discovery.observe(s,extra,measured);
+    if([18,19].includes(extra?.version)){
       const q=this.quality;
       q.samples++;
       if(extra.expanded){q.expanded++;if(s.activity)q.recovered++;}
@@ -145,7 +148,7 @@ export class Lab {
     return decisions;
   }
   report(){
-    return {startedAt:this.startedAt,quality:structuredClone(this.quality),highlights:[...this.highlights],...this.counts,uniqueMints:this.mints.size,walletPairs:this.wallets.pairs,
+    return {startedAt:this.startedAt,discovery:this.discovery.report(),quality:structuredClone(this.quality),highlights:[...this.highlights],...this.counts,uniqueMints:this.mints.size,walletPairs:this.wallets.pairs,
       arms:this.arms.map(a=>{
         const e=a.engine,full=e.closed.filter(t=>!t.partial).length;
         return {name:a.name,...e.report(),buys:full+e.positions.size,fullSales:full,partialSales:e.closed.length-full,
