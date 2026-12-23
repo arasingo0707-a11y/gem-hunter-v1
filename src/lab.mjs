@@ -84,6 +84,14 @@ class Rejections {
 export class Lab {
   constructor(referenceSolUsd,startedAt){
     this.startedAt=startedAt;
+    this.arms=profiles.map(p=>({name:p.name,
+      engine:new Engine({...p,startingUsd:1000,referenceSolUsd,maxOpen:2,maxQuoteAgeMs:30000,maxSlip:.07})}));
+    this.resetStudy();
+  }
+  // Keep portfolio state. Older research lacks a verified mode and must
+  // never confer wallet scores or price milestones on the new cohort.
+  resetStudy(){
+    this.firstHit=undefined;
     this.wallets=new MatchedWallets();
     this.discovery=new Discovery();
     this.highlights=[];
@@ -91,13 +99,22 @@ export class Lab {
     this.mints=new Set();
     this.counts={samples:0,eligibleAge:0,missingActivity:0,missingPriceChange:0,
       actualDistribution:0,upperBound:0,above35:0,creatorSales:0,provenSignals:0};
-    this.arms=profiles.map(p=>({name:p.name,paths:new Rejections(),liquid:0,both:0,
-      groups:{unknown:0,observed:0,mixed:0,other:0},causes:{},
-      engine:new Engine({...p,startingUsd:1000,referenceSolUsd,maxOpen:2,maxQuoteAgeMs:30000,maxSlip:.07})}));
+    for(const arm of this.arms)Object.assign(arm,{paths:new Rejections(),liquid:0,both:0,
+      groups:{unknown:0,observed:0,mixed:0,other:0},causes:{}});
+  }
+  standardOnly(){
+    if(this.filtered)return;
+    this.filtered=true;
+    this.resetStudy();
   }
   open(){return new Set(this.arms.flatMap(a=>[...a.engine.positions.keys()]));}
   missing(mint,ts){for(const a of this.arms)a.engine.markUnavailable(mint,ts);}
   observe(raw,extra,blocked=false){
+    if(extra?.version===110)this.standardOnly();
+    if(raw.mayhem===true||(this.filtered&&raw.mayhem!==false)){
+      return this.arms.map(({name,engine})=>({name,...(raw.mayhem===true&&engine.positions.has(raw.mint)?
+        engine.onSnapshot(raw):{action:'skip',reason:'mayhem or unknown mode'})}));
+    }
     const proven=this.wallets.signals(raw,extra);
     const s={...raw,risk:{...raw.risk},activity:raw.activity?{...raw.activity,provenWallets:proven}:null,
       contextRiskBlock:blocked||raw.ageMs>600000};
@@ -105,7 +122,7 @@ export class Lab {
     const measured=Number.isFinite(share)&&share>=0&&share<=1&&share<=s.risk.top10Share;
     if(measured)s.risk.top10Share=share;
     this.discovery.observe(s,extra,measured);
-    if([18,19].includes(extra?.version)){
+    if([18,19,110].includes(extra?.version)){
       const q=this.quality;
       q.samples++;
       if(extra.expanded){q.expanded++;if(s.activity)q.recovered++;}
@@ -148,7 +165,7 @@ export class Lab {
     return decisions;
   }
   report(){
-    return {startedAt:this.startedAt,discovery:this.discovery.report(),quality:structuredClone(this.quality),highlights:[...this.highlights],...this.counts,uniqueMints:this.mints.size,walletPairs:this.wallets.pairs,
+    return {startedAt:this.startedAt,filtered:this.filtered===true,discovery:this.discovery.report(),quality:structuredClone(this.quality),highlights:[...this.highlights],...this.counts,uniqueMints:this.mints.size,walletPairs:this.wallets.pairs,
       arms:this.arms.map(a=>{
         const e=a.engine,full=e.closed.filter(t=>!t.partial).length;
         return {name:a.name,...e.report(),buys:full+e.positions.size,fullSales:full,partialSales:e.closed.length-full,

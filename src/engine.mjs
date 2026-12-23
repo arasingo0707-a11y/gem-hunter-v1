@@ -50,6 +50,7 @@ export function quote(s, side, amount, c=defaults) {
 }
 
 export function entryRisk(s,c) {
+  if(Object.hasOwn(s,'mayhem')&&s.mayhem!==false)return 'mayhem or unknown mode';
   if (s.source!=='synthetic' && s.source!=='observed-snapshot') return 'unverified source';
   if (s.venue!=='pump-sol-curve' || s.migrated!==false) return 'unsupported venue/migration';
   if (!pos(s.ts) || !pos(s.quoteTs) || s.quoteTs>s.ts || s.ts-s.quoteTs>c.maxQuoteAgeMs) return 'stale quote';
@@ -126,7 +127,7 @@ export class Engine {
       const trail=strong?.30:.18;
       let reason='',fraction=1;
       const remainingCap=p.cost;
-      if(this.halted||this.dailyHalt||s.mevRisk!==false||s.risk?.creatorDump!==false||s.risk?.mintAuthorityDisabled!==true||s.risk?.freezeAuthorityDisabled!==true||s.risk?.supportedTokenProgram!==true||!unit(s.risk?.top10Share)||s.risk.top10Share>this.c.maxTop10Share)reason='risk exit';
+      if(s.mayhem===true||this.halted||this.dailyHalt||s.mevRisk!==false||s.risk?.creatorDump!==false||s.risk?.mintAuthorityDisabled!==true||s.risk?.freezeAuthorityDisabled!==true||s.risk?.supportedTokenProgram!==true||!unit(s.risk?.top10Share)||s.risk.top10Share>this.c.maxTop10Share)reason='risk exit';
       else if(ratio<=.65)reason='loss threshold';
       else if(ratio<=p.peakRatio*(1-trail))reason='trailing exit';
       else if(s.ts-p.opened>=this.c.maxHoldMs&&!strong)reason='time exit';

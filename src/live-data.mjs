@@ -13,7 +13,7 @@ const key=x=>typeof x==='string'?x:x?.pubkey;
 const pk=(b,o)=>encode58(b.subarray(o,o+32));
 const sigValid=s=>{try{return typeof s==='string'&&s.length<=88&&decode58(s).length===64;}catch{return false;}};
 const safeAmount=x=>{try{return typeof x==='string'&&/^\d{1,40}$/.test(x)?BigInt(x):null;}catch{return null;}};
-function ix(raw){try{if(raw.programId!==PUMP||!Array.isArray(raw.accounts))return null;const b=decode58(raw.data);return {tag:b.subarray(0,8).toString('hex'),a:raw.accounts};}catch{return null;}}
+function ix(raw){try{if(raw.programId!==PUMP||!Array.isArray(raw.accounts))return null;const b=decode58(raw.data);return {tag:b.subarray(0,8).toString('hex'),a:raw.accounts,bytes:b};}catch{return null;}}
 function txInfo(t,sig){
   if(!sigValid(sig)||t?.transaction?.signatures?.[0]!==sig||t.meta?.err!==null||
      !Number.isSafeInteger(t.slot)||!n(t.blockTime)||!Array.isArray(t.transaction.message?.accountKeys))return null;
@@ -21,13 +21,29 @@ function txInfo(t,sig){
   return {keys:msg.accountKeys.map(key),signers:new Set(msg.accountKeys.filter(a=>a?.signer===true).map(key)),
     instructions:[...(msg.instructions??[]),...(t.meta.innerInstructions??[]).flatMap(i=>i.instructions??[])]};
 }
+// CreateV2 starts with three Borsh strings followed by creator and mode.
+// A positive flag avoids history requests. Every admission still requires
+// an explicit false flag on the finalized curve account.
+function creationDetails({tag,bytes}){
+  let offset=8,uri;
+  for(let i=0;i<3;i++){
+    if(offset+4>bytes.length)return {};
+    const size=bytes.readUInt32LE(offset);
+    offset+=4;
+    if(offset+size>bytes.length)return {};
+    if(i===2&&size<=200)uri=bytes.toString('utf8',offset,offset+size);
+    offset+=size;
+  }
+  return {metadataUri:uri,mayhemDetected:tag===CREATE2&&bytes[offset+32]===1};
+}
 export function verifiedCreation(t,sig,mint){
   const x=txInfo(t,sig);if(!x||!pubkey(mint))return null;
   const matches=x.instructions.map(ix).filter(i=>i&&[CREATE,CREATE2].includes(i.tag)&&i.a[0]===mint);
   if(matches.length!==1)return null;
   const a=matches[0].a,curve=a[2],vault=a[3],user=a[matches[0].tag===CREATE?7:5];
   if(!pubkey(curve)||!pubkey(vault)||!x.signers.has(user)||new Set([mint,curve,vault]).size!==3)return null;
-  return {mint,curve,vault,createdAt:t.blockTime*1000,slot:t.slot,signature:sig};
+  return {mint,curve,vault,createdAt:t.blockTime*1000,slot:t.slot,signature:sig,
+    ...creationDetails(matches[0])};
 }
 function data(a){if(a?.executable!==false||!Array.isArray(a.data)||a.data[1]!=='base64')return null;try{return Buffer.from(a.data[0],'base64');}catch{return null;}}
 // Token-2022 TLV: permit only metadata-pointer/token-metadata on mint and
@@ -48,10 +64,17 @@ function safeTokenData(b,program,isMint){
   }
   return true;
 }
+// Pump BondingCurve: discriminator + 5 u64 + complete + creator, then is_mayhem_mode.
+export function curveMode(account){
+  const b=data(account);
+  if(account?.owner!==PUMP||!b||b.length<115||b.subarray(0,8).toString('hex')!==CURVE)return null;
+  return b[81]===1?true:b[81]===0?false:null;
+}
 export function decodeState(candidate,accounts){
   if(!Array.isArray(accounts)||accounts.length!==3)return null;
   const [curve,mint,vault]=accounts,[c,m,v]=accounts.map(data);
-  if(!c||!m||!v||curve.owner!==PUMP||c.length<115||c.subarray(0,8).toString('hex')!==CURVE)return null;
+  const mayhem=curveMode(curve);
+  if(mayhem===null||!m||!v)return null;
   // Permit only explicitly listed extensions; no unsupported transfer behavior.
   if(![TOKEN,TOKEN22].includes(mint.owner)||vault.owner!==mint.owner||!safeTokenData(m,mint.owner,true)||!safeTokenData(v,vault.owner,false)||
     m[45]!==1||v[108]!==1||pk(v,0)!==candidate.mint||pk(v,32)!==candidate.curve)return null;
@@ -64,7 +87,7 @@ export function decodeState(candidate,accounts){
   // could theoretically be controlled by one entity. Public largest-accounts RPC is disabled.
   const upper=Number((supply-vaultTokens)*1000000n/supply+1n)/1e6;
   return {vSol:Number(vs)/1e9,vToken:Number(vt)/10**dec,realSol:Number(rs)/1e9,realToken:Number(rt)/10**dec,
-    migrated:complete===1,creator,decimals:dec,supply:Number(supply)/10**dec,top10Upper:Math.min(1,upper),
+    migrated:complete===1,mayhem,creator,decimals:dec,supply:Number(supply)/10**dec,top10Upper:Math.min(1,upper),
     risk:{mintAuthorityDisabled:m.readUInt32LE(0)===0,freezeAuthorityDisabled:m.readUInt32LE(46)===0,supportedTokenProgram:true,top10Share:Math.min(1,upper)}};
 }
 function tokenDelta(t,keys,account,mint){
@@ -167,12 +190,13 @@ export async function solUsd(fetcher=fetch){
     return x.data?.base==='SOL'&&x.data?.currency==='USD'&&n(v)&&v>0?v:null;
   }catch{return null;}
 }
-export async function observeCandidate(candidate,price,previous,{reader=new RpcReader({maxCalls:36,delayMs:350}),clock=Date.now,limit=8,census=false}={}){
+export async function observeCandidate(candidate,price,previous,{reader=new RpcReader({maxCalls:36,delayMs:350}),clock=Date.now,limit=8,census=false,held=false}={}){
   const started=clock();
   if(!candidate.createdAt){
     const create=await reader.transaction(candidate.signature);
     const verified=verifiedCreation(create,candidate.signature,candidate.mint);
     if(!verified)return {status:'creation-unverified'};
+    if(verified.mayhemDetected&&!held)return {status:'mayhem-excluded'};
     candidate={...candidate,...verified};
   }
   if(![8,16].includes(limit))throw Error('Invalid sample limit');
@@ -190,12 +214,16 @@ export async function observeCandidate(candidate,price,previous,{reader=new RpcR
   }else if(!page.issue)page.issue='truncated';
   const res=await reader.call('getMultipleAccounts',[[candidate.curve,candidate.mint,candidate.vault],{encoding:'base64',commitment:'finalized'}]);
   if(!res)return {status:'rpc-state-missing',candidate};
+  const mode=curveMode(res.value?.[0]);
+  if(mode===null)return {status:'mode-unverified',candidate};
+  if((mode||candidate.mayhemDetected)&&!held)return {status:'mayhem-excluded'};
+  if(candidate.mayhemDetected&&!mode)return {status:'mode-unverified',candidate};
   const state=decodeState(candidate,res.value);
   if(!state||!n(price)||price<=0||!Number.isSafeInteger(res?.context?.slot))return {status:'state-unavailable',candidate};
   // Finalized slot's block time is required; do not equate receipt timestamp with chain freshness.
   const blockTime=await reader.call('getBlockTime',[res.context.slot]);
   let owners=null,censusUnavailable=false;
-  if(census&&state.realSol>=1&&!state.migrated&&n(blockTime)){
+  if(census&&!mode&&state.realSol>=1&&!state.migrated&&n(blockTime)){
     const r=await reader.call('getProgramAccounts',[res.value[1].owner,{
       commitment:'finalized',minContextSlot:res.context.slot,withContext:true,encoding:'base64',
       dataSlice:{offset:0,length:109},filters:[{memcmp:{offset:0,bytes:candidate.mint}}]}]);
@@ -216,10 +244,10 @@ export async function observeCandidate(candidate,price,previous,{reader=new RpcR
   const adverse=volatility;
   const observedMevProxy=activity.complete&&volatility!==null?volatility>.10||activity.sellSol>activity.buySol*2:null;
   return {status:'snapshot',candidate,activityComplete:activity.complete,
-    research:{version:19,creator:state.creator,supply:state.supply,expanded:page.limit===28,historyIssue:activity.issue??null,
+    research:{version:110,creator:state.creator,supply:state.supply,expanded:page.limit===28,historyIssue:activity.issue??null,
       comparison:move!==null?'ready':previous?'expired':'first',distribution:owners,censusUnavailable,trades:activity.complete?activity.trades:null},marker:{ts,spot},
     snapshot:{type:'snapshot',source:'observed-snapshot',mint:candidate.mint,ts,quoteTs,
-      venue:'pump-sol-curve',migrated:state.migrated,sameCreationBlock:res.context.slot<=candidate.slot,
+      venue:'pump-sol-curve',mayhem:state.mayhem,migrated:state.migrated,sameCreationBlock:res.context.slot<=candidate.slot,
       ageMs:ts-candidate.createdAt,solUsd:price,vSol:state.vSol,vToken:state.vToken,realSol:state.realSol,realToken:state.realToken,
       volatility,latencyMs:ts-started,adverseMove:adverse,mevRisk:observedMevProxy,fees:feeAssumptions,
       risk:{...state.risk,creatorDump:activity.creatorDump??null},

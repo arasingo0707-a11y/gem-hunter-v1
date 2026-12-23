@@ -8,7 +8,8 @@ import {pubkey,decode58,RpcReader} from './forensics.mjs';
 import {collectContext,ContextBook} from './context.mjs';
 import {RpcStats} from './quality.mjs';
 import {Lab} from './lab.mjs';
-import {formatDiscovery,formatQuality,formatHit,formatLab,formatPaperReport,formatPaperTrade} from './report-tr.mjs';
+import {checkSocial,SocialBook} from './social-links.mjs';
+import {formatSocial,formatSocialRow,formatDiscovery,formatQuality,formatHit,formatLab,formatPaperReport,formatPaperTrade} from './report-tr.mjs';
 const cap=160*1024*1024,period=7*86400000;
 export const pilotConfig=referenceSolUsd=>({startingUsd:1000,referenceSolUsd,maxOpen:2,maxQuoteAgeMs:30000});
 export function restoreJournal(rows,{historical=false}={}){
@@ -16,24 +17,34 @@ export function restoreJournal(rows,{historical=false}={}){
   if(header?.type!=='session'||header.version!==1||header.mode!=='live-paper'||!Number.isFinite(header.startedAt)||
     !(header.referenceSolUsd>0))throw Error('Invalid paper journal header; do not reset');
   const engine=new Engine(pilotConfig(header.referenceSolUsd)),context=new ContextBook(),candidates=new Map(),markers=new Map();
-  let snapshots=0,contexts=0,ended=false,lab=null;
+  const socials=new SocialBook();
+  let snapshots=0,contexts=0,ended=false,lab=null,filtered=false;
   for(const r of rows.slice(1)){
     if(ended)throw Error("Unexpected record after session end");
     if(r.type==='window-end'){ended=true;continue;}
+    if(r.type==='social'){
+      if(!filtered||!lab?.mints.has(r.mint))throw Error('Unexpected social observation');
+      socials.add(r);
+      continue;
+    }
     if(r.type==='context'){if(!context.add(r.record))throw Error('Invalid context journal');contexts++;continue;}
     if(r.type==='unpriced'){engine.markUnavailable(r.mint,r.ts);lab?.missing(r.mint,r.ts);continue;}
     if(r.type!=='snapshot'||r.snapshot?.source!=='observed-snapshot'||r.candidate?.mint!==r.snapshot.mint||
       r.marker?.ts!==r.snapshot.ts)throw Error('Invalid paper journal record');
     const s={...r.snapshot};
     if(!Number.isFinite(s.ts)||s.ts<engine.lastTs||s.ts<=(engine.seenTs.get(s.mint)??0))throw Error('Invalid journal order');
-    if([17,18,19].includes(r.research?.version)||historical){
+    if(r.research?.version===110){
+      if(typeof s.mayhem!=='boolean')throw Error('Missing verified curve mode');
+      filtered=true;
+    }else if(filtered)throw Error('Legacy snapshot after V1.10 boundary');
+    if([17,18,19,110].includes(r.research?.version)||historical){
       lab??=new Lab(historical?header.referenceSolUsd:s.solUsd,historical?header.startedAt:s.ts);
       lab.observe(s,r.research,context.at(s.mint,s.ts,s.source).riskBlock===true);
-    }else if(lab)throw Error('Missing V1.9 data after upgrade');
+    }else if(lab)throw Error('Missing V1.10 data after upgrade');
     s.contextRiskBlock=context.at(s.mint,s.ts,s.source).riskBlock===true||(!engine.positions.has(s.mint)&&s.ageMs>600000);
     engine.onSnapshot(s);candidates.set(s.mint,r.candidate);markers.set(s.mint,r.marker);snapshots++;
   }
-  return {header,engine,context,candidates,markers,snapshots,contexts,ended,lab};
+  return {header,engine,context,candidates,markers,snapshots,contexts,ended,lab,socials};
 }
 async function notify(message){
   const token=process.env.TELEGRAM_BOT_TOKEN,chat=process.env.TELEGRAM_CHAT_ID;if(!token||!chat)return;
@@ -88,7 +99,7 @@ export class CandidateQueue{
 // sample to measure missed moves without keeping the entire queue occupied.
 export function revisit(c,s,now){
   const rounds=(c.rounds??0)+1;
-  if(s.migrated||s.ageMs>=600000)return null;
+  if(s.mayhem===true||s.migrated||s.ageMs>=600000)return null;
   if(rounds>=2&&s.realSol<1){
     if(c.followUp)return null;
     return {...c,rounds,priority:false,followUp:true,due:now+300000};
@@ -119,7 +130,8 @@ async function run(){
     if(end<0||process.argv.includes('--validate')&&end!==raw.length-1)throw Error('Incomplete journal');
     const rows=raw.slice(0,end).split('\n').map(JSON.parse);
     const state=restoreJournal(rows,{historical:process.argv.includes('--compare')});
-    console.log('V1.9 • Kayıt sayısı',state.snapshots,'• İlk oturum',new Date(state.header.startedAt).toISOString());
+    state.lab?.standardOnly();
+    console.log('V1.10 • Kayıt sayısı',state.snapshots,'• İlk oturum',new Date(state.header.startedAt).toISOString());
     if(process.argv.includes('--compare')&&state.lab){
       console.log('Geçmiş kayıtların sanal tekrarı');
       console.log(formatLab(state.lab.report()));
@@ -129,13 +141,17 @@ async function run(){
       const lab=state.lab?.report();
       console.log(formatLab(lab));
       console.log(formatQuality(lab));
+      console.log(formatSocial(state.socials.report()));
+      const selected=process.argv[process.argv.indexOf('--status')+1];
+      const recent=selected?[state.socials.records.get(selected)]:[...state.socials.records.values()].slice(-5);
+      for(const entry of recent)console.log(entry?entry.mint+' • '+formatSocialRow(entry):'Bu coin için sosyal kontrol kaydı yok.');
       console.log(formatDiscovery(lab?.discovery,true));
       for(const hits of lab?.highlights??[]){
-        if(hits!==state.lab.firstHit)console.log(formatHit(hits));
+        if(hits!==state.lab.firstHit)console.log(formatHit(hits,state.socials.records.get(hits[0].mint)));
       }
       if(state.lab?.firstHit){
         console.log('Karşılaştırmanın ilk 2x gözlemi');
-        console.log(formatHit(state.lab.firstHit));
+        console.log(formatHit(state.lab.firstHit,state.socials.records.get(state.lab.firstHit[0].mint)));
       }
     }
     return;
@@ -155,7 +171,8 @@ async function run(){
     const header={type:'session',version:1,mode:'live-paper',startedAt:Date.now(),referenceSolUsd:price};
     appendFileSync(path,JSON.stringify(header)+'\n',{mode:0o600});state=restoreJournal([header]);
   }
-  const {engine,context,candidates,markers,header}=state;
+  const {engine,context,candidates,markers,header,socials}=state;
+  state.lab?.standardOnly();
   let lab=state.lab,openIndex=0,backoff=0,censusAfter=0;
   const rpc=new RpcStats(),skipReasons={};
   const active=()=>new Set([...engine.positions.keys(),...(lab?.open()??[])]);
@@ -166,7 +183,7 @@ async function run(){
     appendFileSync(path,line,{mode:0o600});
   }
   function report(){
-    const now=Date.now(),fullSales=engine.closed.filter(t=>!t.partial).length;return {...engine.report(),comparison:lab?.report(),rpc:rpc.report(),skipReasons:{...skipReasons},mode:'LIVE PAPER pilot — actual trades disabled',startedAt:new Date(header.startedAt).toISOString(),
+    const now=Date.now(),fullSales=engine.closed.filter(t=>!t.partial).length;return {...engine.report(),comparison:lab?.report(),socials:socials.report(),rpc:rpc.report(),skipReasons:{...skipReasons},mode:'LIVE PAPER pilot — actual trades disabled',startedAt:new Date(header.startedAt).toISOString(),
       startingUsd:engine.c.startingUsd,buyCount:fullSales+engine.positions.size,fullSales,partialSales:engine.closed.length-fullSales,
       elapsedHours:(now-header.startedAt)/3600000,windowEnded:now-header.startedAt>=period,acceptedCreations:events,queued:q.pending.size+q.later.size+q.priority.size,
       verifiedSnapshots:snapshots,contextReports:contexts,skips,networkErrors,websocketConnected:socket?.readyState===WebSocket.OPEN};
@@ -179,7 +196,7 @@ async function run(){
   async function sendReport(r,kind){
     await notify('İlk pilot hesabı\n'+formatPaperReport(r,kind)+'\n\n'+formatLab(r.comparison));
     if(kind!=='stopped'){
-      await notify(formatQuality(r.comparison,r.rpc,r.skipReasons));
+      await notify(formatQuality(r.comparison,r.rpc,r.skipReasons)+'\n\n'+formatSocial(r.socials));
       if(r.comparison?.discovery.seen)await notify(formatDiscovery(r.comparison.discovery));
     }
   }
@@ -210,6 +227,20 @@ async function run(){
     socket.addEventListener('error',()=>networkErrors++);
     socket.addEventListener('close',()=>{if(!stopped)reconnect=setTimeout(connect,30000);});
   }
+  // One check per verified non-Mayhem mint. Never wait for web pages on the price path.
+  const checking=new Set();
+  async function reviewSocial(mint,uri){
+    if(socials.records.has(mint)||checking.has(mint)||checking.size>=2)return;
+    checking.add(mint);
+    try{
+      const evidence=await checkSocial(mint,uri);
+      if(stopped||Date.now()-header.startedAt>=period)return;
+      const row={type:'social',mint,ts:Date.now(),...evidence};
+      append(row);
+      socials.add(row);
+    }catch{console.warn('Social observation unavailable');}
+    finally{checking.delete(mint);}
+  }
   async function refreshContext(mint){
     if(contextBusy||Date.now()-(lastContext.get(mint)??0)<60000||stopped)return;
     contextBusy=true;lastContext.set(mint,Date.now());
@@ -238,13 +269,19 @@ async function run(){
       if(!c)return;
       const reader=new RpcReader({maxCalls:36,delayMs:350,stats:rpc});
       const census=Date.now()>=censusAfter;
-      const live=await observeCandidate(c,price,markers.get(c.mint),{reader,limit:16,census});
+      const live=await observeCandidate(c,price,markers.get(c.mint),{reader,limit:16,census,held:active().has(c.mint)});
       if(live.research?.censusUnavailable)censusAfter=Date.now()+600000;
       if(stopped)return;
       if(Date.now()-header.startedAt>=period){finishWindow();return;}
       networkErrors+=reader.errors;
       if(reader.stopped)backoff=Date.now()+60000;
       if(Date.now()-lastPriceAt>120000)return;
+      if(live.status==='mayhem-excluded'){
+        skipReasons[live.status]=(skipReasons[live.status]??0)+1;
+        candidates.delete(c.mint);markers.delete(c.mint);
+        console.log(JSON.stringify({type:'paper-exclusion',mint:c.mint,reason:live.status}));
+        return;
+      }
       if(live.candidate)candidates.set(c.mint,live.candidate);
       if(live.status!=='snapshot'){
         skipReasons[live.status]=(skipReasons[live.status]??0)+1;
@@ -260,19 +297,20 @@ async function run(){
       lab??=new Lab(s.solUsd,s.ts);
       const decisions=lab.observe(s,live.research,blocked);
       const hits=decisions.filter(d=>d.hit).map(d=>({name:d.name,...d.hit}));
-      if(hits.length)void notify(formatHit(hits));
+      if(s.mayhem===false)void reviewSocial(s.mint,live.candidate.metadataUri);
+      if(hits.length)void notify(formatHit(hits,socials.records.get(s.mint)));
       const trades=decisions.filter(d=>['buy','sell','partial'].includes(d.action));
-      if(trades.length)void notify(trades.map(d=>'V1.9 '+d.name+'\n'+formatPaperTrade(s.mint,d)).join('\n\n'));
+      if(trades.length)void notify(trades.map(d=>'V1.10 '+d.name+'\n'+formatPaperTrade(s.mint,d)+'\n'+formatSocialRow(socials.records.get(s.mint))).join('\n\n'));
       console.log(JSON.stringify({type:'paper-comparison',mint:s.mint,ts:s.ts,decisions}));
       markers.set(s.mint,live.marker);snapshots++;
       const result=engine.onSnapshot(s);console.log(JSON.stringify({type:'paper-decision',mint:s.mint,ts:s.ts,...result,activityComplete:live.activityComplete}));
-      if(['buy','sell','partial'].includes(result.action))void notify('İlk pilot hesabı\n'+formatPaperTrade(s.mint,result));
+      if(['buy','sell','partial'].includes(result.action))void notify('İlk pilot hesabı\n'+formatPaperTrade(s.mint,result)+'\n'+formatSocialRow(socials.records.get(s.mint)));
       if(!active().has(c.mint)){
         const next=revisit(live.candidate,s,Date.now());
         if(next)q.requeue(next,Date.now());
       }
       // Free market/context data is timestamped separately, for future decisions only.
-      if(active().has(c.mint))void refreshContext(c.mint);
+      if(!s.mayhem&&active().has(c.mint))void refreshContext(c.mint);
       // Bound in-memory candidate state; never drop open positions.
       if(candidates.size>1000)for(const k of candidates.keys())if(!active().has(k)){candidates.delete(k);markers.delete(k);break;}
     }catch(e){console.error('Paper pilot error:',e instanceof Error?e.message:'unknown');stop();}
@@ -286,7 +324,7 @@ async function run(){
     }
   }
   if(!state.ended&&Date.now()-header.startedAt<period)expire();
-  console.log('GEM Hunter V1.9 | SANAL TEST');console.log(JSON.stringify(report()));
+  console.log('GEM Hunter V1.10 | SANAL TEST');console.log(JSON.stringify(report()));
   if(Date.now()-header.startedAt>=period||state.ended){finishWindow();return;}
   process.once('SIGTERM',stop);process.once('SIGINT',stop);
   connect();interval=setInterval(()=>void tick(),12000);

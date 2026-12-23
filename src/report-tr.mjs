@@ -4,6 +4,7 @@ const signed=(n,d=2)=>Number.isFinite(n)?`${n>0?'+':''}${num(n,d)}`:'—';
 const date=s=>{const d=new Date(s);return Number.isFinite(d.getTime())?new Intl.DateTimeFormat('tr-TR',{timeZone:'Europe/Istanbul',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(d):'—';};
 const duration=h=>{if(!Number.isFinite(h)||h<0)return '—';const m=Math.floor(h*60);return `${Math.floor(m/60)} sa ${m%60} dk`;};
 const reasons={
+  'mayhem or unknown mode':'Mayhem veya doğrulanamayan mod',
   'risk unknown/high':'Risk yüksek veya doğrulanamadı',
   'adverse flow/liquidity':'Likidite veya olumsuz fiyat hareketi',
   'context concentration/liquidity risk':'Bağlam riski veya giriş süresi doldu',
@@ -61,8 +62,9 @@ export function formatPaperTrade(mint,r){
 }
 
 export function formatLab(lab){
-  if(!lab)return 'V1.9 ilk yeni gözlemi bekliyor.';
-  const lines=['GEM Hunter V1.9 | Sanal karşılaştırma',date(lab.startedAt)+' itibarıyla • Her hesap 1.000 $',
+  if(!lab)return 'V1.10 ilk yeni gözlemi bekliyor.';
+  const lines=['GEM Hunter V1.10 | Sanal karşılaştırma',date(lab.startedAt)+' itibarıyla • Her hesap 1.000 $',
+    ...(lab.filtered?['Analiz V1.10 itibarıyla • Mayhem hariç • Bakiye ve işlemler tüm dönem']:[]),
     lab.uniqueMints+' coin • '+lab.samples+' gözlem • Uygun zaman '+lab.eligibleAge,
     'Doğrulanan dağılım '+lab.actualDistribution+' • Üst sınır kullanılan '+lab.upperBound,
     'Eksik işlem geçmişi '+lab.missingActivity+' • Fiyat kıyası yok '+lab.missingPriceChange,
@@ -91,9 +93,9 @@ const detailLabels={
   unparsed:'işlem türü veya bakiye doğrulanamadı',changedHead:'tarama sonunda işlem listesi değişti veya doğrulanamadı'
 };
 const translated=k=>Object.hasOwn(detailLabels,k)?detailLabels[k]:'belirsiz';
-export function formatHit(hits){
+export function formatHit(hits,social){
   const first=hits[0];
-  const lines=['GEM Hunter V1.9 | Ret sonrası fiyat hareketi',first.mint,
+  const lines=['GEM Hunter V1.10 | Ret sonrası fiyat hareketi',first.mint,
     'Gözlem '+date(first.ts)+' • Türkiye saati'];
   for(const h of hits){
     const {observed,unknown,reserve,share,measured,activityReady,comparisonReady}=h.detail;
@@ -106,18 +108,18 @@ export function formatHit(hits){
       'Ret anı • '+num(reserve,3)+' SOL • '+(measured?'İlk 10':'Arz üst sınırı')+' %'+num(100*share,2)+
       ' • Geçmiş '+(activityReady?'tam':'eksik')+' • Fiyat kıyası '+(comparisonReady?'var':'yok'));
   }
-  lines.push('İlk geçerli ret fiyatına göre ölçüldü. Satılabilirlik ve kâr belirsiz.');
+  lines.push(formatSocialRow(social),'İlk geçerli ret fiyatına göre ölçüldü. Satılabilirlik ve kâr belirsiz.');
   return lines.join('\n');
 }
 
 export function formatQuality(lab,rpc,skips={}){
-  const lines=['GEM Hunter V1.9 | Veri kalitesi'];
+  const lines=['GEM Hunter V1.10 | Veri kalitesi'];
   const q=lab?.quality;
   if(q){
-    lines.push('V1.8 ve sonrası gözlem '+q.samples+' • Genişletilen tarama '+q.expanded+' • Tamamlanan '+q.recovered,
+    lines.push((lab.filtered?'V1.10 gözlem ':'V1.8 ve sonrası gözlem ')+q.samples+' • Genişletilen tarama '+q.expanded+' • Tamamlanan '+q.recovered,
       'Fiyat kıyası yok • İlk ölçüm '+q.first+' • Önceki ölçüm kullanılamadı '+q.expired);
     for(const [k,v] of Object.entries(q.issues))lines.push('• '+translated(k)+' '+v);
-    lines.push('Giriş retleri • V1.7 başlangıcından bu yana');
+    lines.push(lab.filtered?'Giriş retleri • V1.10 itibarıyla':'Giriş retleri • V1.7 başlangıcından bu yana');
     for(const arm of lab.arms){
       const g=arm.groups;
       lines.push(arm.name+' • Eksik veri '+g.unknown+' • Gözlenen koşul '+g.observed+' • İkisi '+g.mixed+' • Diğer '+g.other);
@@ -128,7 +130,9 @@ export function formatQuality(lab,rpc,skips={}){
   }
   if(rpc){
     const o=rpc.outcomes;
-    lines.push('Solana RPC • Son başlatmadan bu yana',
+    lines.push('Son başlatmadan bu yana • Mayhem hariç tutulan '+(skips['mayhem-excluded']??0)+
+      ' • Mod doğrulanamayan gözlem '+(skips['mode-unverified']??0),
+      'Solana RPC • Son başlatmadan bu yana',
       'İstek '+rpc.calls+' • Başarılı yanıt '+(o.ok??0)+' • Boş '+(o.empty??0),
       'Ortalama '+rpc.meanMs+' ms • En yavaş '+rpc.slowestMs+' ms',
       'Hız sınırı '+(o.limited??0)+' • Erişim reddi '+(o.forbidden??0)+' • Zaman aşımı '+(o.timeout??0),
@@ -145,8 +149,8 @@ const studyLabels={
   pastCrash:'Kurucunun önceki coininde en az %50 düşüş'
 };
 export function formatDiscovery(d,detail=false){
-  const lines=['GEM Hunter V1.9 | Erken davranış analizi'];
-  if(!d?.seen)return lines.concat('İlk uygun V1.9 gözlemi bekleniyor.').join('\n');
+  const lines=['GEM Hunter V1.10 | Erken davranış analizi'];
+  if(!d?.seen)return lines.concat('İlk uygun V1.10 gözlemi bekleniyor.').join('\n');
   lines.push('İzlenen '+d.seen+' coin • MCAP hesaplanan '+d.withSupply,
     'Sonuç ölçümü • 3–6 dk içindeki ilk SOL fiyatı');
   const ratio=g=>g.settled?g.doubled+'/'+g.settled:'—';
@@ -179,4 +183,22 @@ export function formatDiscovery(d,detail=false){
   if(x.yes.settled<30||x.no.settled<30)lines.push('Cüzdan karşılaştırması için örnek az. Gözlem sürüyor.');
   lines.push('Gruplar örtüşebilir. Fiyat hareketi cüzdan kârını göstermez. Bu analiz alım başlatmaz.');
   return lines.join('\n');
+}
+
+const socialLabels={
+  unread:'coin bilgisi okunamadı',absent:'bağlantı eklenmemiş',unsupported:'bağlantı desteklenmiyor',
+  notFound:'sayfa bulunamadı',unknown:'doğrulanamadı',public:'sayfa görüldü, adres teyitsiz',
+  mint:'sayfada coin adresi eşleşti'
+};
+export function formatSocialRow(row){
+  if(!row)return 'Sosyal medya • Henüz sonuç yok';
+  return 'X • '+socialLabels[row.x]+' | Telegram • '+socialLabels[row.telegram];
+}
+export function formatSocial(r){
+  const line=(name,g)=>name+' • Ekli '+(r.checked-r.unread-(g.absent??0))+
+    ' • Sayfa görüldü '+((g.public??0)+(g.mint??0))+' • Adres eşleşti '+(g.mint??0)+
+    ' • Bulunamadı '+(g.notFound??0)+' • Teyitsiz '+((g.unknown??0)+(g.unsupported??0));
+  return ['Pump.fun sosyal medya • '+r.checked+' coin • Bilgi okunamadı '+r.unread,
+    line('X',r.x),line('Telegram',r.telegram),
+    'Adres eşleşmesi hesap sahipliğini veya güvenilirliği kanıtlamaz.'].join('\n');
 }

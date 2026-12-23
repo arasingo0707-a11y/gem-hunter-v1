@@ -150,3 +150,46 @@ test('changing liquidity for low-reserve observations can change shadow results 
   assert.deepEqual(low.report().arms[0],high.report().arms[0]);
   assert.notEqual(low.report().arms[1].buys,high.report().arms[1].buys);
 });
+
+test('Mayhem is excluded from entries, highlights, followups and wallet research even on a 10x move',()=>{
+  const lab=new Lab(60,ts),r={version:110,trades:[],supply:1e9};
+  for(const [i,x] of [[0,1],[1,10]]){
+    const s=point({mayhem:true,realSol:6,vSol:x*34,ts:ts+i*1000});
+    assert.equal(revisit({mint:s.mint},s,s.ts),null);
+    assert.ok(lab.observe(s,r).every(d=>d.action==='skip'&&!d.hit));
+    assert.equal(lab.arms[0].engine.onSnapshot(s).action,'skip');
+  }
+  const report=lab.report();
+  assert.equal(report.samples,0);assert.equal(report.discovery.seen,0);
+  assert.equal(report.highlights.length,0);assert.equal(lab.wallets.observed.size,0);
+  assert.equal(lab.open().size,0);
+  assert.ok(lab.observe(point(),r).every(d=>d.action==='skip'));
+});
+test('transition isolates unverified old research without resetting the ledgers or seven-day window',()=>{
+  const old={version:19,trades:[],supply:1e9},fresh={...old,version:110};
+  const rows=[header,row(point({realSol:0}),old),row(point({ts:ts+1000,vSol:180,realSol:0}),old),
+    row(point({ts:ts+2000,mint:'held',realSol:6}),old)];
+  const previous=restoreJournal(rows);
+  assert.ok(previous.lab.firstHit);assert.ok(previous.engine.positions.has('held'));
+  const normal=point({mint:'new',ts:ts+3000,realSol:0,mayhem:false});
+  rows.push(row(normal,fresh));
+  const state=restoreJournal(rows);
+  assert.equal(state.header.startedAt,header.startedAt);
+  assert.equal(state.engine.cash,previous.engine.cash);
+  assert.ok(state.lab.open().has('held'));
+  assert.equal(state.lab.report().samples,1);
+  assert.equal(state.lab.report().discovery.early.total,1);
+  assert.equal(state.lab.firstHit,undefined);
+  assert.equal(state.lab.report().arms[0].missed.x5,0);
+  assert.throws(()=>restoreJournal([...rows,row(point({mint:'z',ts:ts+4000}),fresh)]),/mode/);
+  assert.throws(()=>restoreJournal([...rows,row(point({mint:'z',ts:ts+4000}),old)]),/Legacy/);
+  rows.push(row({...normal,ts:ts+4000,vSol:180},fresh));
+  const restored=restoreJournal(rows);
+  assert.equal(restored.lab.report().arms[0].missed.x5,1);
+  assert.equal(restored.lab.firstHit[0].mint,'new');
+  rows.push(row(point({ts:ts+5000,mint:'held',mayhem:true,realSol:6}),fresh));
+  const exit=restoreJournal(rows);
+  assert.equal(exit.engine.positions.size,0);assert.equal(exit.lab.open().size,0);
+  assert.equal(exit.lab.report().samples,2);
+  assert.equal(exit.engine.closed[0].reason,'risk exit');
+});

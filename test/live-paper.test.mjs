@@ -140,7 +140,8 @@ test('16+3 signatures produce 19 verified samples with no duplicated wallet',asy
   const reader=historyReader();
   const r=await observeCandidate(candidate,60,{ts:ts-30000,spot:.0001},{reader,limit:16,clock:()=>ts});
   assert.deepEqual(reader.calls,[16,12,1]);assert.equal(r.activityComplete,true);
-  assert.equal(r.research.version,19);assert.equal(r.research.creator,creator);
+  assert.equal(r.snapshot.mayhem,false);
+  assert.equal(r.research.version,110);assert.equal(r.research.creator,creator);
   assert.equal(r.research.supply,1000000);
   assert.equal(r.research.trades.length,19);assert.equal(r.snapshot.activity.uniqueBuyers,1);
   assert.equal(r.research.comparison,'ready');assert.equal(r.research.expanded,true);
@@ -158,4 +159,42 @@ test('missing transaction, unrecognized swap and duplicate page are separate dat
   assert.equal(summarizeTrades([r],new Map(),candidate,ts,creator).issue,'missingTx');
   assert.equal(summarizeTrades([r],new Map([[sig,tx(sig,[],[],2,ts-20000)]]),candidate,ts,creator).issue,'unparsed');
   assert.equal(summarizeTrades([r,r],new Map(),candidate,ts,creator).issue,'malformed');
+});
+
+function modeAccounts(mode,cashback=0){
+  const a=accounts(),b=Buffer.from(a[0].data[0],'base64');
+  b[81]=mode;b[82]=cashback;
+  a[0].data[0]=b.toString('base64');return a;
+}
+function withCreationData(mode,uri){
+  const borsh=str=>{
+    const b=Buffer.from(str),size=Buffer.alloc(4);
+    size.writeUInt32LE(b.length);return Buffer.concat([size,b]);
+  };
+  const bytes=Buffer.concat([decode58(createIx.data),borsh('Örnek'),borsh('TEST'),borsh(uri),decode58(creator),Buffer.from([mode,1])]);
+  return tx(signature,[{...createIx,data:encode58(bytes)}]);
+}
+test('CreateV2 detects Mayhem at creation, decodes UTF-8 URI and avoids scanning trades',async()=>{
+  const uri='https://ipfs.io/ipfs/bafy'+'a'.repeat(55);
+  const create=withCreationData(1,uri);
+  assert.equal(verifiedCreation(create,signature,mint).metadataUri,uri);
+  assert.equal(verifiedCreation(withCreationData(0,uri),signature,mint).mayhemDetected,false);
+  const r=await observeCandidate({mint,signature},60,null,{reader:{transaction:async()=>create},clock:()=>ts});
+  assert.deepEqual(r,{status:'mayhem-excluded'});
+});
+test('finalized mode overrides supply, cashback and missing create hints',async()=>{
+  for(const [flag,status] of [[1,'mayhem-excluded'],[2,'mode-unverified'],[0,'snapshot']]){
+    const a=modeAccounts(flag,1);
+    const reader={signatures:async()=>[],call:async m=>m==='getMultipleAccounts'?{context:{slot:3},value:a}:ts/1000-10};
+    const r=await observeCandidate(candidate,60,null,{reader,clock:()=>ts});
+    assert.equal(r.status,status);
+    if(flag===0)assert.equal(r.snapshot.mayhem,false);
+    else assert.equal(r.snapshot,undefined);
+    if(flag===1){
+      const exit=await observeCandidate(candidate,60,null,{reader,clock:()=>ts,held:true});
+      assert.equal(exit.snapshot.mayhem,true);
+    }
+  }
+  const a=accounts();a[0].data[0]=Buffer.alloc(81).toString('base64');
+  assert.equal(decodeState(candidate,a),null);
 });

@@ -1,16 +1,25 @@
-# GEM Hunter V1.9 | Erken alıcılar ve fiyat davranışı
+# GEM Hunter V1.10 | Mayhem filtresi ve sosyal medya kontrolü
 
-Yalnızca simülasyon çalışır. Program emir göndermez, özel anahtar istemez ve ücretli veri akışı açmaz. Mevcut yedi günlük pilotun bitiş tarihi değişmez. İlk pilot hesabı kayıtlı bakiyesi ve eski karar kurallarıyla devam eder. V1.9 mevcut gözlemleri kullanır. Üç karşılaştırma hesabının giriş ve çıkış kuralları aynı kalır.
+Yalnızca simülasyon çalışır. Program emir göndermez, özel anahtar istemez ve ücretli veri akışı açmaz. Güncelleme mevcut yedi günlük pilotun başlangıç ve bitiş tarihlerini, bakiyelerini ve işlem geçmişini korur.
+
+## V1.10 ile değişenler
+
+- **Mayhem filtresi** pilotu ve üç sanal profili kapsar. Doğrulanan Pump oluşturma işleminde Mayhem açıksa aday doğrudan elenir. Diğer adaylarda kesinleşmiş Pump eğri hesabının `is_mayhem_mode` alanı kontrol edilir. Yalnızca açıkça kapalı olduğu doğrulanan coinler değerlendirilir. Arz büyüklüğü veya coin adı ile karar verilmez. Mod okunamıyorsa yeni giriş yapılmaz. Mayhem coinleri için yeni alım, ret sonrası fiyat bildirimi, sosyal sorgu, cüzdan puanı veya davranış takibi yapılmaz. Eski bir açık sanal pozisyon varsa sadece doğrulanabilen risk çıkışı denenir. Çıkış hesaplanamazsa pozisyon fiyatsız kalır.
+- **Geçmiş** dosyada korunur. V1.9 ve öncesi mod bilgisi taşımadığı için o dönemin istatistiklerini doğrulanmış verilerle karıştırmıyoruz. Cüzdan geçmişi, ret sonrası hareketler, dağılım, veri kalitesi ve erken davranış araştırması V1.10 gözlemleriyle yeniden başlar. Normal yeniden başlatmalar V1.10 verilerini de geri yükler. Portföy toplamları tüm dönemi içerir. Saatlik Telegram mesajında son başlatmadan beri elenen Mayhem sayısı ayrıca gösterilir.
+- **Sosyal medya** kontrolü her uygun coinin ilk gözleminden sonra arka planda bir kez yapılır. Oluşturma işlemindeki IPFS veya Arweave bağlantısından erişilebilen coin bilgilerinde X ve Telegram alanları aranır. Yalnız desteklenen açık profil, X gönderisi, topluluk veya Telegram bağlantıları sınırlı sürede kontrol edilir. Harici proje siteleri ziyaret edilmez. Bu özellik ücretli X API'sini etkinleştirmez. Hesap açmaya, mesaj göndermeye veya bir gruba katılmaya çalışmaz.
+- **Sonuçları okuma** Bağlantı eklenmiş olması, sayfanın görülebilmesi ve açık sayfa içeriğinde aynı büyük/küçük harflerle tam mint adresinin bulunması ayrı ölçülür. Hesabın gerçekten kurucuya ait olduğu kanıtlanamaz. Giriş ekranı, erişim engeli, hız sınırı veya zaman aşımı doğrulanamadı olarak gösterilir. Okunamayan coin bilgisi ile bağlantı eklenmemiş olması ayrıdır. Bu ölçüm tek başına alım puanını etkilemez. Kontrol bitmeden giden ilk bildirimde sonuç henüz görünmeyebilir. Saatlik özette toplamlar, `paper:status` çıktısında ayrıca son beş sonuç yer alır. Tek coin için `npm run paper:status -- MINT_ADRESI` kullanılabilir.
+
+Teknik kaynaklar [Pump hesap şeması](https://github.com/pump-fun/pump-public-docs/blob/main/idl/pump.json), [oluşturma alanları](https://github.com/pump-fun/pump-public-docs/blob/main/docs/instructions/COIN_CREATION.md) ve [Pump coin bilgileri](https://github.com/pump-fun/pump-fun-skills/blob/main/create-coin/references/METADATA.md).
 
 ## Çalışan Docker pilotunu güncelleme
 
 Sunucuda proje klasöründen çalıştırın.
 
 ```sh
-git pull --ff-only origin main && sh upgrade-v19.sh
+git pull --ff-only origin main && sh upgrade-v110.sh
 ```
 
-Komut imajı oluşturur, mevcut kayıtları kontrol eder ve V1.7 ile başlayan karşılaştırmanın özetini ve kayıtlı ilk 2x gözleminin ret nedenlerini gösterir. Sonra pilotu kısa süre durdurur, ana dizininizde gem-hunter-backup ile başlayan özel bir klasöre günlük yedeği alır ve aynı veri biriminden yeniden başlatır. Bu sırada Telegram durdurma mesajı gelebilir. Eski ve yeni botu aynı anda açmayın. Hata olursa kayıtları, .env dosyasını ve kilidi silmeyin. Durumu kontrol etmek için aşağıdaki komutları kullanın.
+Komut imajı oluşturur, mevcut kayıtları kontrol eder ve sanal hesapları ve V1.10 analiz özetini gösterir. Sonra pilotu kısa süre durdurur, ana dizininizde gem-hunter-backup ile başlayan özel bir klasöre günlük yedeği alır ve aynı veri biriminden yeniden başlatır. Bu sırada Telegram durdurma mesajı gelebilir. Eski ve yeni botu aynı anda açmayın. Hata olursa kayıtları, .env dosyasını ve kilidi silmeyin. Durumu kontrol etmek için aşağıdaki komutları kullanın.
 
 ```sh
 docker compose ps
@@ -19,7 +28,7 @@ docker compose logs --tail 10 gem-hunter
 
 Güncelleme sonrasında geçmişi yeniden incelemek için `docker compose exec -T gem-hunter npm run paper:compare` komutunu kullanın. Komut dosyaya yazmaz. Eski raporlardaki eksik cüzdan verilerini geriye dönük üretmez. Geçmişte yalnızca o sırada izlenen coinlerden alınmış örnekler vardır. Takibi kesilen pozisyonların çıkışları belirsiz kalabilir.
 
-## V1.9 gözlem raporu
+## Erken davranış raporu
 
 Saatlik Telegram özetlerine erken davranış analizi eklenir. Tüm grupları ve karşılaştırmaları görmek için şu komutu kullanın.
 
@@ -27,7 +36,7 @@ Saatlik Telegram özetlerine erken davranış analizi eklenir. Tüm grupları ve
 docker exec gem-hunter-v1-gem-hunter-1 npm run paper:status
 ```
 
-Araştırma yalnız V1.9 ile gelen kayıtlarda başlar. Zincirden okunan toplam arz ve kurucu adresi artık bu kayıtlara eklenir. Eski sürümlerde eksik olan alanlar tahmin edilmez. Eski hesaplar ve V1.9 gözlemleri aynı günlükten yeniden oluşturulur. Ek RPC isteği, özel anahtar veya ücretli hizmet gerekmez. Bu analiz sanal hesapların puanlarını ve limitlerini değiştirmez.
+Araştırmada V1.10 ile doğrulanan gözlemler kullanılır. Eski sürümlerde eksik olan alanlar tahmin edilmez. Ek RPC isteği, özel anahtar veya ücretli hizmet gerekmez. Bu analiz sanal hesapların puanlarını ve limitlerini değiştirmez.
 
 ### Hangi zamanlar karşılaştırılır?
 
@@ -53,7 +62,7 @@ Telegram saatlik portföy mesajını ayrı bir veri kalitesi mesajı izler. İst
 docker exec gem-hunter-v1-gem-hunter-1 npm run paper:status
 ```
 
-- **Kapsam** V1.7 sanal hesapları ve ilk pilotun başlangıcı korunur. Yeni veri kalitesi ölçümleri V1.8 ile başlar. RPC sayaçları süreç yeniden başlatıldığında sıfırlanır ve saatlik Telegram mesajı ile Docker günlüklerinde gösterilir. Yöntem bazında süreler JSON günlüklerindedir.
+- **Kapsam** V1.7 sanal hesapları ve ilk pilotun başlangıcı korunur. Güncel veri kalitesi sayımları V1.10 ile başlar. RPC sayaçları süreç yeniden başlatıldığında sıfırlanır ve saatlik Telegram mesajı ile Docker günlüklerinde gösterilir. Yöntem bazında süreler JSON günlüklerindedir.
 - **Tarama** Bir dakikalık aralık ilk 16 imzaya sığmazsa son imzadan geriye 12 kayıt daha istenir. Yeni sayfanın kayıp, tekrarlı veya yetersiz olması, tarama sırasında listenin başının değişmesi ve doğrulanamayan başarılı işlemler eksik veri sayılır. Bir gözlem en fazla 36 RPC isteği kullanır. İstekler arasında en az 350 ms hedeflenir. 403 veya 429 yanıtı bir dakikalık bekleme başlatır. Ücretli hizmet kullanılmaz.
 - **Hesap doğrulama** Yeni alıcı hesabında önceki token bakiyesi yoksa aynı işlemde token programının doğrulanmış hesap açılışı, başlangıçta sıfır lamport, doğru sahip ve mint, eşleşen kasa azalışı gerekir. Bu hareket cüzdanın kârlı kapanış örneği sayılmaz.
 - **Yeniden kontrol** Açık pozisyonlar önceliğini korur. En az 1 SOL rezervli adaylar, yeni adaylar ve gecikmiş kontroller arasında sırasıyla iki, bir ve bir sıra paylaşılır. Boş sıralar atlanır. En fazla dört aday öncelikli kuyrukta tutulur. Fiyat kıyası için önceki gözlem en çok 120 saniyelik olabilir.
