@@ -7,6 +7,7 @@ export class PaperTrader {
   balance = config.startingBalance;
   positions = new Map<string, Position>();
   trades: Array<{mint:string; pnl:number; reason:string}> = [];
+  private entryCooldownUntil = 0;
   score(e: PumpEvent): number {
     let s = 35;
     const liq = Number(e.vSolInBondingCurve ?? 0);
@@ -26,6 +27,7 @@ export class PaperTrader {
     if (!pos) {
       if (e.txType !== "create" && e.txType !== "buy") return;
       const score = this.score(e);
+      if (Date.now() < this.entryCooldownUntil) return;
       if (score < config.minScore || this.positions.size >= config.maxOpen) return;
       const grossUsd = config.positionUsd;
       const fee = grossUsd * feeRate;

@@ -9,7 +9,7 @@ export const config = {
   startingBalance: num("STARTING_BALANCE_USD", 1000),
   positionUsd: num("PAPER_POSITION_USD", 20),
   maxOpen: num("MAX_OPEN_POSITIONS", 5),
-  maxSlippagePct: Math.min(7, num("MAX_SLIPPAGE_PCT", 7)),
+  maxSlippagePct: num("MAX_SLIPPAGE_PCT", 7),
   entrySlippagePct: num("PAPER_ENTRY_SLIPPAGE_PCT", 2),
   exitSlippagePct: num("PAPER_EXIT_SLIPPAGE_PCT", 2),
   pumpFeePct: num("PUMP_FEE_PCT", 1.25),
@@ -26,6 +26,6 @@ export const config = {
   wsUrl: process.env.PUMPPORTAL_WS_URL ?? "wss://pumpportal.fun/api/data",
   scanIntervalMs: num("SCAN_INTERVAL_MS", 15000)
 };
-if (config.entrySlippagePct > config.maxSlippagePct || config.exitSlippagePct > config.maxSlippagePct) {
+if (config.maxSlippagePct > 7 || config.entrySlippagePct > config.maxSlippagePct || config.exitSlippagePct > config.maxSlippagePct) {
   throw new Error("Paper slippage cannot exceed MAX_SLIPPAGE_PCT (7%).");
 }
