@@ -1,46 +1,30 @@
-import WebSocket from 'ws';
-import { config } from './config';
-import { sendTelegram } from './telegram';
-import { PaperPortfolio } from './paper';
-
-const portfolio = new PaperPortfolio(config.startingBalanceUsd, config.maxOpenPositions, config.paperPositionUsd);
-const seen = new Set<string>();
-let socket: WebSocket | undefined;
-let reconnectTimer: NodeJS.Timeout | undefined;
-
-async function handleMessage(raw: WebSocket.RawData): Promise<void> {
-  let event: Record<string, unknown>;
-  try { event = JSON.parse(raw.toString()) as Record<string, unknown>; } catch { return; }
-  const mint = typeof event.mint === 'string' ? event.mint : '';
-  if (!mint || seen.has(mint)) return;
-  seen.add(mint);
-  const symbol = typeof event.symbol === 'string' ? event.symbol : 'UNKNOWN';
-  const name = typeof event.name === 'string' ? event.name : symbol;
-  const message = `🟡 GEM Hunter: new token event\n${name} (${symbol})\nMint: ${mint}\n\nThis is an alert only. V1 does not submit real trades.`;
-  console.log(message);
-  await sendTelegram(message);
-  // Discovery-only in V1: no automated entry until price/liquidity/security checks are implemented.
-}
-
+import WebSocket from "ws";
+import { config } from "./config";
+import { PumpEvent } from "./types";
+import { PaperTrader } from "./paper";
+import { notify } from "./telegram";
+const trader = new PaperTrader();
+let ws: WebSocket;
+let reconnectMs = 1000;
 function connect(): void {
-  console.log('Connecting to PumpPortal stream:', config.pumpPortalWsUrl);
-  socket = new WebSocket(config.pumpPortalWsUrl);
-  socket.on('open', () => {
-    console.log('PumpPortal connected; subscribing to new token events.');
-    socket?.send(JSON.stringify({ method: 'subscribeNewToken' }));
-    void sendTelegram('🟢 GEM Hunter V1 connected. PAPER TRADING ONLY; no real transactions are possible.');
+  ws = new WebSocket(config.wsUrl);
+  ws.on("open", () => {
+    reconnectMs = 1000;
+    console.log("PumpPortal connected; PAPER_TRADING=", config.paper);
+    ws.send(JSON.stringify({ method: "subscribeNewToken" }));
   });
-  socket.on('message', raw => { void handleMessage(raw); });
-  socket.on('error', error => console.error('WebSocket error:', error.message));
-  socket.on('close', () => {
-    console.warn('Stream disconnected; reconnecting in 5 seconds.');
-    reconnectTimer = setTimeout(connect, 5000);
+  ws.on("message", async raw => {
+    try {
+      const e = JSON.parse(raw.toString()) as PumpEvent;
+      if (e.txType === "create" && e.mint) {
+        ws.send(JSON.stringify({ method: "subscribeTokenTrade", keys: [e.mint] }));
+      }
+      if (config.paper) await trader.onEvent(e);
+    } catch (err) { console.error("Event error", err); }
   });
+  ws.on("close", () => { console.warn(`WS closed; reconnect in ${reconnectMs}ms`); setTimeout(connect, reconnectMs); reconnectMs = Math.min(reconnectMs * 2, 30000); });
+  ws.on("error", err => console.error("WS error", err.message));
 }
-
-console.log('GEM Hunter V1 starting.');
-console.log('MODE: PAPER TRADING / DISCOVERY ONLY');
-console.log(portfolio.summary());
 connect();
-
-process.on('SIGINT', () => { if (reconnectTimer) clearTimeout(reconnectTimer); socket?.close(); process.exit(0); });
+setInterval(() => { console.log(trader.summary()); void notify(trader.summary()).catch(console.error); }, 6 * 60 * 60 * 1000);
+process.on("SIGINT", () => { console.log(trader.summary()); ws?.close(); process.exit(0); });

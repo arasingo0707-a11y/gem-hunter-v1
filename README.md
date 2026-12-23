@@ -1,30 +1,31 @@
-# GEM Hunter V1
+# GEM Hunter V1 — paper trading build
 
-Solana / Pump.fun yeni token gözlemleyicisi. V1 güvenli başlangıç sürümüdür: yalnızca yeni token olaylarını izler ve Telegram'a bildirim gönderir. Gerçek alım-satım, cüzdan imzalama veya özel anahtar kullanımı YOKTUR.
+Solana/Pump.fun token discovery, Telegram alerts and simulated paper positions only. This build does not sign transactions, submit real trades, or require a wallet/private key.
 
-## Gereksinimler
-- Docker ve Docker Compose (önerilen) veya Node.js 20+
-- Telegram bot token'ı ve bildirim gönderilecek chat ID
+## Setup
+1. Install Docker + Docker Compose, or Node.js 22.
+2. Copy .env.example to .env.
+3. Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID. Never commit .env or share the token.
+4. Run docker compose up -d --build.
+5. View logs with docker compose logs -f.
 
-## Kurulum
-1. Bu depoyu VPS'ye klonlayın: `git clone https://github.com/arasingo0707-a11y/gem-hunter-v1.git && cd gem-hunter-v1`
-2. `.env.example` dosyasını `.env` olarak kopyalayın.
-3. `.env` içinde `TELEGRAM_BOT_TOKEN` ve `TELEGRAM_CHAT_ID` değerlerini girin. Token'ı kimseyle paylaşmayın.
-4. `docker compose up -d --build`
-5. Logları kontrol edin: `docker compose logs -f`
+## Strategy controls
+- Hard slippage ceiling: 7%. Entry and exit paper assumptions above 7% are rejected at startup.
+- Fees are applied on entry and exit separately. Defaults are estimates; set fee variables to match the actual route/provider.
+- Network and priority fees are included as fixed USD estimates.
+- Candidate score is a heuristic based on PumpPortal event fields; it is not an audit, rug-pull detector, or proof of a GEM.
+- Paper exits use trailing drawdown, maximum holding period and a take-profit checkpoint.
+- Sharp sell/price moves trigger a possible MEV/sandwich warning only. Public event data cannot reliably prove a sandwich attack or guarantee MEV protection.
+- marketCapSol is used as a rough price proxy, not an executable quote. Actual slippage, pool fees, migration and fills can differ.
 
-## Telegram botu
-Bot token'ını Telegram'da @BotFather üzerinden oluşturun. Chat ID'nizi botla konuşma başlattıktan sonra Telegram Bot API `getUpdates` yanıtından öğrenebilirsiniz. Token'ı GitHub'a ASLA yüklemeyin.
+## Important limitations
+This is a test scaffold, not a production trading system. No wallet tracking, holder concentration analysis, independent token-security checks, executable route quotes, or seven-day historical validation is implemented. Observe a full seven-day paper period before considering any future live-trading work. Do not fund a bot wallet; live trading is not implemented.
 
-## Güvenlik / kapsam
-- V1 yalnızca izleme ve Telegram bildirimi yapar.
-- 7 günlük paper-trading değerlendirmesi için önce veri akışının sürekliliği, token olayları ve bildirim gecikmeleri kaydedilmelidir. Bu başlangıç sürümü otomatik paper emir/fill simülasyonu içermez.
-- Seed phrase, private key veya cüzdan dosyası gerektirmez.
-- `.env` Git tarafından yok sayılır.
-- Bu yazılım yatırım tavsiyesi değildir. Meme token'lar aşırı risklidir.
+## Telegram
+Create a bot with @BotFather, put its token in .env, start a chat with it and set the chat ID. Keep credentials private.
 
-## Veri kaynağı
-PumpPortal WebSocket veri akışı (`wss://pumpportal.fun/api/data`) üzerinden `subscribeNewToken` aboneliği kullanılır. Servis/API davranışı değişebilir; bağlantı hatalarında logları kontrol edin.
-
-## Geliştirme
-`npm install`, `npm run build`, `npm start`.
+## Commands
+npm install
+npm run build
+npm test
+npm start
