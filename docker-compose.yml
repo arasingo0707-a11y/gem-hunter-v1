@@ -1,0 +1,7 @@
+services:
+  gem-hunter:
+    build: .
+    container_name: gem-hunter-v1
+    restart: unless-stopped
+    env_file:
+      - .env
