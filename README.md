@@ -1,3 +1,48 @@
+# GEM Hunter V1.7 | Üç sanal strateji
+
+Yalnızca simülasyon çalışır. Program emir göndermez, özel anahtar istemez ve ücretli veri akışı açmaz. Mevcut yedi günlük pilotun bitiş tarihi değişmez. İlk pilot hesabı kayıtlı bakiyesi ve eski karar kurallarıyla devam eder. Tarama hızı ve veri kapsamı değiştiği için güncelleme öncesi ve sonrası gözlemler farklı olabilir.
+
+## Çalışan Docker pilotunu güncelleme
+
+Sunucuda proje klasöründen çalıştırın.
+
+```sh
+git pull --ff-only && sh upgrade-v17.sh
+```
+
+Komut imajı oluşturur, mevcut kayıtları kontrol eder ve geçmiş gözlemler üzerinden ayrı bir deneme raporu basar. Sonra pilotu kısa süre durdurur, ana dizininizde gem-hunter-backup ile başlayan özel bir klasöre günlük yedeği alır ve aynı veri biriminden yeniden başlatır. Bu sırada Telegram durdurma mesajı gelebilir. Eski ve yeni botu aynı anda açmayın. Hata olursa kayıtları, .env dosyasını ve kilidi silmeyin. Durumu kontrol etmek için aşağıdaki komutları kullanın.
+
+```sh
+docker compose ps
+docker compose logs --tail 10 gem-hunter
+```
+
+Güncelleme sonrasında geçmişi yeniden incelemek için `docker compose exec -T gem-hunter npm run paper:compare` komutunu kullanın. Komut dosyaya yazmaz. Eski raporlardaki eksik cüzdan verilerini geriye dönük üretmez. Geçmişte yalnızca o sırada izlenen coinlerden alınmış örnekler vardır. Takibi kesilen pozisyonların çıkışları belirsiz kalabilir.
+
+## Yeni karşılaştırma
+
+İlk yeni gözlemde, aynı SOL/USD kuru ve 1.000'er sanal dolarla bağımsız üç hesap açılır. Her hesap aynı sırayla aynı anlık verileri alır. Karşılaştırma ilk pilot ile aynı anda biter. Her yeni başlatmada hesaplar kayıtlı gözlemlerden yeniden oluşturulur.
+
+| Profil | En az SOL rezervi | En az puan | İşlem büyüklüğü |
+| --- | ---: | ---: | ---: |
+| Mevcut | 5 | 70 | 20 USD |
+| Dengeli | 2 | 65 | 15 USD |
+| Agresif | 1 | 60 | 10 USD |
+
+Her hesap aynı anda en fazla iki açık pozisyon taşır. Fiyat kayması sınırı %7, ilk on sahip için eşik %35. Satış kapasitesi, tahmini masraflar, eksik veya eski veri ve zarar sınırları korunur. Telegram raporunun ilk bölümü ilk pilotu, ikinci bölümü güncelleme sonrası üç hesabı gösterir. Bunların bakiyelerini toplamayın. Mevcut profili de yeni dağılım ve cüzdan verilerini kullanır. Kıyaslamada birkaç parametre birlikte değişir. Sonuç farkı tek başına bir değişkene bağlanamaz.
+
+- **Veri toplama** Tek ücretsiz yeni token bağlantısı kullanılır. Kuyruk altı aday ve ayrı bir gecikmeli takip listesi içerir. 12 saniyelik tarama hedefi, 16 imzaya kadar inceleme ve açık pozisyonlar için dönüşümlü öncelik vardır. RPC sınırlaması ve hatalar gerçek hızı etkiler. Başarısız bir gözlem, satış yapıldığı anlamına gelmez. Günlük dosyası 160 MiB sınırında durur.
+- **Dağılım** En az 1 SOL olan uygun eğrilerde Solana getProgramAccounts ile mint filtresi uygulanır. En fazla 5.000 hesapta aynı sahip adresinin bakiyeleri toplanır. Doğrulanan eğri kasası sıralama dışında tutulur. Toplam arz, kasa ve yakın finalized slot kontrol edilir. Tek kişi birden fazla adrese sahip olabilir. Servis yanıt vermezse on dakika beklenir. Eksik veya tutarsız veride kasa dışındaki tüm arzı kapsayan ihtiyatlı üst sınır korunur.
+- **Cüzdan geçmişi** Yalnızca örnekte görülen, tek imzalı, sıfır bakiyeden başlayıp aynı token hesabında aynı miktarı satarak kapanan basit işlem çiftleri kaydedilir. Ödeyenin SOL bakiye farkı kullanılır. Eksik pencere, kısmi satış ve belirsiz hareketler dışlanır. Son 30 günde mevcut coin dışında en az 10 farklı kapanmış örnek, pozitif toplam net sonuç ve en az %60 kârlı örnek aranır. Geçmiş otomatik olarak birikir. Bu kısıtlı örnek hesabın tam geçmişini temsil etmez.
+- **Reddedilen coinler** İlk geçerli ret fiyatından sonraki on dakikada gözlenebilen en yüksek ve düşük rezerv fiyatları izlenir. 2x, 5x ve 10x sayaçları iç içedir. Aynı coin yarıya da düşmüş olabilir. Takip edilen coin sayısı ayrıca gösterilir. Göç sonrası, eski ve eksik fiyatlar sayılmaz. Bu istatistikler portföye girmez.
+- **Sınırlar** Ücretler hâlâ tahminidir. PumpSwap sonrasında satış simülasyonu yoktur. Kamu RPC erişimi garanti edilemez. Hiç işlem olmaması mümkündür. Fiyatı alınamayan pozisyonlar portföyde ihtiyatlı şekilde sıfır değerle izlenebilir.
+
+Teknik kaynaklar [Solana getProgramAccounts](https://solana.com/developers/docs/rpc/http/getprogramaccounts), [RPC sınırları](https://solana.com/docs/references/clusters) ve [PumpPortal](https://pumpportal.fun/data-api/real-time/).
+
+## Önceki sürümlerin kurulum ve model notları
+
+Alttaki V1.6 metnindeki kuyruk, örnekleme, dosya sınırı ve karşılaştırma özelliklerinin güncel değerleri yukarıdadır. Yeni kurulum için aşağıdaki Docker yönergeleri geçerlidir.
+
 # GEM Hunter V1.6 — araştırma / paper trading
 
 **Gerçek işlem göndermez, cüzdan veya özel anahtar istemez.** Bu sürüm üç bağımsız moddan oluşur:

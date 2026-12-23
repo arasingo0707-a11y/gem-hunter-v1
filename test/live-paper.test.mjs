@@ -86,3 +86,23 @@ test('Token-2022 accepts metadata-only mint and immutable-owner vault, rejects t
  assert.ok(decodeState(candidate,a));
  m.writeUInt16LE(1,166);a[1].data[0]=m.toString('base64');assert.equal(decodeState(candidate,a),null);
 });
+test('V1.7 requests 16 rows and retains conservative estimate when census unavailable',async()=>{
+  const calls=[];
+  const reader={signatures:async(address,n)=>{assert.equal(n,16);return [];},call:async(m,args)=>{
+    calls.push(m);
+    if(m==='getMultipleAccounts')return {context:{slot:3},value:accounts()};
+    if(m==='getBlockTime')return ts/1000-10;
+    assert.equal(args[1].filters[0].memcmp.bytes,mint);
+    return null;
+  }};
+  const r=await observeCandidate(candidate,60,null,{reader,clock:()=>ts,limit:16,census:true});
+  assert.deepEqual(calls,['getMultipleAccounts','getBlockTime','getProgramAccounts']);
+  assert.equal(r.status,'snapshot');assert.equal(r.research.distribution,null);
+  assert.ok(r.snapshot.risk.top10Share>=.3);
+});
+test('round trip evidence needs a zero endpoint and actual signer debit',()=>{
+  const sig=sg(2),t=tx(sig,[buyIx],[[userToken,wallet,0,20],[vault,curve,100,80]],2,ts-20000,1e9);
+  assert.equal(curveTrade(t,sig,candidate).leg,null);
+  t.meta.postBalances[0]-=1000005000;
+  assert.deepEqual(curveTrade(t,sig,candidate).leg,{units:'20',account:userToken,lamports:1000005000});
+});

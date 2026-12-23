@@ -72,7 +72,7 @@ function tokenDelta(t,keys,account,mint){
   const pre=t.meta.preTokenBalances?.find(b=>b.accountIndex===k&&b.mint===mint);
   const post=t.meta.postTokenBalances?.find(b=>b.accountIndex===k&&b.mint===mint);
   const a=safeAmount(pre?.uiTokenAmount?.amount),b=safeAmount(post?.uiTokenAmount?.amount);
-  if(a===null||b===null)return null;return {delta:b-a,owner:pre.owner??post.owner};
+  if(a===null||b===null)return null;return {delta:b-a,owner:pre.owner??post.owner,before:a,after:b,stable:pre.owner===post.owner};
 }
 export function curveTrade(t,sig,candidate){
   const x=txInfo(t,sig);if(!x)return null;
@@ -87,17 +87,28 @@ export function curveTrade(t,sig,candidate){
     const pre=t.meta.preBalances?.[k],post=t.meta.postBalances?.[k];
     if(!user||!v||user.owner!==wallet||!Number.isSafeInteger(pre)||!Number.isSafeInteger(post))return null;
     if(buy&&!(user.delta>0n&&v.delta<0n&&post>pre)||sell&&!(user.delta<0n&&v.delta>0n&&post<pre))return null;
-    found.push({wallet,side:buy?'buy':'sell',sol:Math.abs(post-pre)/1e9,ts:t.blockTime*1000,signature:sig});
+    // Only a single fee-paying signer, one Pump swap, no unrelated program
+    // instructions and a zero-balance endpoint qualify for wallet history.
+    const lamports=Math.abs(t.meta.postBalances?.[0]-t.meta.preBalances?.[0]);
+    const simple=t.transaction.message.instructions?.every(j=>j.programId===PUMP||
+      j.programId==='ComputeBudget111111111111111111111111111111')&&
+      t.transaction.message.instructions.filter(j=>j.programId===PUMP).length===1;
+    const leg=simple&&x.keys[0]===wallet&&x.signers.size===1&&user.stable&&user.delta===-v.delta&&
+      (buy?user.before===0n:user.after===0n)&&Number.isSafeInteger(lamports)&&lamports>0&&
+      (buy?t.meta.preBalances[0]>t.meta.postBalances[0]:t.meta.preBalances[0]<t.meta.postBalances[0])?
+      {lamports,account:userAccount,units:String(buy?user.after:user.before)}:null;
+    found.push({wallet,leg,side:buy?'buy':'sell',sol:Math.abs(post-pre)/1e9,ts:t.blockTime*1000,signature:sig});
   }
   // Transaction-wide balance deltas must not be counted multiple times.
   return found.length===1?found[0]:null;
 }
-export function summarizeTrades(rows,txs,candidate,now,creator,windowMs=60000){
+export function summarizeTrades(rows,txs,candidate,now,creator,windowMs=60000,limit=8){
   const cutoff=now-windowMs;
   if(!Array.isArray(rows)||!rows.length||rows.some(r=>!n(r.blockTime)))return {complete:false,trades:[]};
   // Oldest visible signature must precede window, OR query returned fewer than fixed limit,
   // with no unresolved successful transaction in the window.
-  let complete=rows.length<8||rows[rows.length-1].blockTime*1000<=cutoff;
+  let complete=rows.length<limit||rows[rows.length-1].blockTime*1000<cutoff;
+  if(new Set(rows.map(r=>r.signature)).size!==rows.length||rows.some((r,i)=>i>0&&r.blockTime>rows[i-1].blockTime))complete=false;
   const trades=[];
   for(const r of rows){
     if(r.blockTime*1000>now){complete=false;continue;}
@@ -120,7 +131,7 @@ export async function solUsd(fetcher=fetch){
     return x.data?.base==='SOL'&&x.data?.currency==='USD'&&n(v)&&v>0?v:null;
   }catch{return null;}
 }
-export async function observeCandidate(candidate,price,previous,{reader=new RpcReader({maxCalls:12,delayMs:500}),clock=Date.now}={}){
+export async function observeCandidate(candidate,price,previous,{reader=new RpcReader({maxCalls:22,delayMs:350}),clock=Date.now,limit=8,census=false}={}){
   const started=clock();
   if(!candidate.createdAt){
     const create=await reader.transaction(candidate.signature);
@@ -128,7 +139,8 @@ export async function observeCandidate(candidate,price,previous,{reader=new RpcR
     if(!verified)return {status:'creation-unverified'};
     candidate={...candidate,...verified};
   }
-  const rows=await reader.signatures(candidate.curve,8),txs=new Map();
+  if(![8,16].includes(limit))throw Error('Invalid sample limit');
+  const rows=await reader.signatures(candidate.curve,limit),txs=new Map();
   if(Array.isArray(rows))for(const r of rows){
     if(r.err===null&&n(r.blockTime)&&r.blockTime*1000>=started-60000)txs.set(r.signature,await reader.transaction(r.signature));
   }
@@ -137,15 +149,24 @@ export async function observeCandidate(candidate,price,previous,{reader=new RpcR
   if(!state||!n(price)||price<=0||!Number.isSafeInteger(res?.context?.slot))return {status:'state-unavailable',candidate};
   // Finalized slot's block time is required; do not equate receipt timestamp with chain freshness.
   const blockTime=await reader.call('getBlockTime',[res.context.slot]);
+  let owners=null,censusUnavailable=false;
+  if(census&&state.realSol>=1&&!state.migrated&&n(blockTime)){
+    const r=await reader.call('getProgramAccounts',[res.value[1].owner,{
+      commitment:'finalized',minContextSlot:res.context.slot,withContext:true,encoding:'base64',
+      dataSlice:{offset:0,length:109},filters:[{memcmp:{offset:0,bytes:candidate.mint}}]}]);
+    censusUnavailable=!r;
+    owners=distribution(candidate,res.value,res.context.slot,r);
+  }
   const ts=clock(),quoteTs=n(blockTime)?blockTime*1000:null;
   if(quoteTs===null||quoteTs>ts||ts-quoteTs>60000)return {status:'chain-time-unknown-or-stale',candidate};
-  const activity=summarizeTrades(rows,txs,candidate,ts,state.creator);
+  const activity=summarizeTrades(rows,txs,candidate,ts,state.creator,60000,limit);
   const spot=state.vSol/state.vToken;
   const move=previous&&ts-previous.ts<=120000?spot/previous.spot-1:null;
   const momentum=move??0,volatility=move===null?null:Math.abs(move);
   const adverse=volatility;
   const observedMevProxy=activity.complete&&volatility!==null?volatility>.10||activity.sellSol>activity.buySol*2:null;
-  return {status:'snapshot',candidate,activityComplete:activity.complete,marker:{ts,spot},
+  return {status:'snapshot',candidate,activityComplete:activity.complete,
+    research:{version:17,distribution:owners,censusUnavailable,trades:activity.complete?activity.trades:null},marker:{ts,spot},
     snapshot:{type:'snapshot',source:'observed-snapshot',mint:candidate.mint,ts,quoteTs,
       venue:'pump-sol-curve',migrated:state.migrated,sameCreationBlock:res.context.slot<=candidate.slot,
       ageMs:ts-candidate.createdAt,solUsd:price,vSol:state.vSol,vToken:state.vToken,realSol:state.realSol,realToken:state.realToken,
@@ -153,4 +174,31 @@ export async function observeCandidate(candidate,price,previous,{reader=new RpcR
       risk:{...state.risk,creatorDump:activity.creatorDump??null},
       activity:activity.complete?{uniqueBuyers:activity.uniqueBuyers,uniqueSellers:activity.uniqueSellers,buySol:activity.buySol,
         sellSol:activity.sellSol,momentum,earlyWallets:activity.earlyWallets,provenWallets:0}:null}};
+}
+
+// Only use a reconciled, finalized mint-wide census. A token-account owner
+// may control other addresses, so this is not a count of independent people.
+export function distribution(candidate,accounts,slot,result){
+  if(!Number.isSafeInteger(slot)||!Number.isSafeInteger(result?.context?.slot)||
+    result.context.slot<slot||result.context.slot>slot+4||!Array.isArray(result.value)||
+    !result.value.length||result.value.length>5000)return null;
+  const mint=data(accounts[1]),vault=data(accounts[2]);
+  if(!mint||mint.length<82||!vault||vault.length<165)return null;
+  const supply=mint.readBigUInt64LE(36),expected=vault.readBigUInt64LE(64);
+  const owners=new Map(),seen=new Set();
+  let total=0n;
+  for(const row of result.value){
+    const a=row?.account,b=data(a);
+    if(!pubkey(row?.pubkey)||seen.has(row.pubkey)||a?.owner!==accounts[1].owner||
+      !b||b.length!==109||pk(b,0)!==candidate.mint||![1,2].includes(b[108]))return null;
+    seen.add(row.pubkey);
+    const owner=pk(b,32),amount=b.readBigUInt64LE(64);
+    total+=amount;
+    if(row.pubkey===candidate.vault){
+      if(amount!==expected||owner!==candidate.curve)return null;
+    }else if(amount>0n)owners.set(owner,(owners.get(owner)??0n)+amount);
+  }
+  if(!supply||total!==supply||!seen.has(candidate.vault))return null;
+  const top=[...owners.values()].sort((a,b)=>a===b?0:a>b?-1:1).slice(0,10).reduce((s,v)=>s+v,0n);
+  return {owners:owners.size,share:Number((top*1000000n+supply-1n)/supply)/1e6,slot:result.context.slot};
 }

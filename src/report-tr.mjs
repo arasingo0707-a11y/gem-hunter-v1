@@ -59,3 +59,24 @@ export function formatPaperTrade(mint,r){
   else lines.push(`Sanal gerçekleşmiş kâr/zarar: ${signed(r.pnlSol,6)} SOL`,`Neden: ${label(r.reason)}`);
   return lines.join('\n');
 }
+
+export function formatLab(lab){
+  if(!lab)return 'V1.7 ilk yeni gözlemi bekliyor.';
+  const lines=['GEM Hunter V1.7 | Sanal karşılaştırma',date(lab.startedAt)+' itibarıyla • Her hesap 1.000 $',
+    lab.uniqueMints+' coin • '+lab.samples+' gözlem • Uygun zaman '+lab.eligibleAge,
+    'Doğrulanan dağılım '+lab.actualDistribution+' • Üst sınır kullanılan '+lab.upperBound,
+    'Eksik işlem geçmişi '+lab.missingActivity+' • Fiyat kıyası yok '+lab.missingPriceChange,
+    'Eşleşen cüzdan işlemi '+lab.walletPairs+' • Geçmiş başarı sinyali '+lab.provenSignals];
+  for(const a of lab.arms){
+    const m=a.missed;
+    lines.push('',a.name+' | Alım '+a.buys+' • Tam satış '+a.fullSales+' • Kısmi '+a.partialSales,
+      'Açık '+a.open+' • Fiyatsız '+a.unpriced+' • Başarısız çıkış '+a.failedExitQuotes,
+      'Net SOL değişimi %'+signed(100*a.solReturn)+' • En büyük düşüş %'+num(100*a.maxDrawdown,2),
+      'Kapanan kâr/zarar '+signed(a.realizedPnlSol,6)+' SOL • Masraf '+num(a.feesSol,6)+' SOL',
+      'Likiditeyi geçen '+a.liquid+' • Arzı da geçen '+a.both,
+      'Ret sonrası izlenen '+m.followed+'/'+m.rejectedMints+' • 2x '+m.x2+' • 5x '+m.x5+' • 10x '+m.x10+' • Yarıya düşen '+m.halved);
+    if(a.halted||a.dailyHalt)lines.push('Zarar limiti etkin.');
+  }
+  lines.push('Ret sonrası oranlar gözlenen fiyat hareketidir. Satış veya gerçekleşmiş getiri sayılmaz.');
+  return lines.join('\n');
+}

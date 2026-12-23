@@ -1,6 +1,6 @@
 FROM node:22-alpine
 WORKDIR /app
-COPY package.json ./
+COPY package.json upgrade-v17.sh ./
 COPY src ./src
 COPY fixtures ./fixtures
 RUN mkdir /app/data && chown -R node:node /app

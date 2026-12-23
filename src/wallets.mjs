@@ -13,8 +13,8 @@ export class WalletBook {
     if(h.has(sample.mint)||h.size>=1000)return false;
     h.set(sample.mint,{...sample});return true;
   }
-  proven(wallet,now){
-    const h=[...(this.history.get(wallet)?.values()??[])].filter(t=>t.closedAt<now&&t.closedAt>=now-30*86400_000);
+  proven(wallet,now,excludeMint=null){
+    const h=[...(this.history.get(wallet)?.values()??[])].filter(t=>t.mint!==excludeMint&&t.closedAt<now&&t.closedAt>=now-30*86400_000);
     if(h.length<10)return false;
     const pnl=h.reduce((n,t)=>n+t.costSol*t.netReturn,0);
     const wins=h.filter(t=>t.netReturn>0).length;

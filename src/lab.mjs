@@ -1,0 +1,125 @@
+// Independent paper accounts. Identical inputs, no signing or order endpoints.
+import {Engine} from './engine.mjs';
+import {WalletBook} from './wallets.mjs';
+
+export const profiles=[
+  {name:'Mevcut',minLiquiditySol:5,minScore:70,positionUsd:20},
+  {name:'Dengeli',minLiquiditySol:2,minScore:65,positionUsd:15},
+  {name:'Agresif',minLiquiditySol:1,minScore:60,positionUsd:10}
+];
+const minute=60000;
+
+// Count only matched, single-account round trips, using the signer's net SOL
+// debit and credit. A partial exit or missing interval invalidates the pair.
+export class MatchedWallets {
+  book=new WalletBook();
+  observed=new Map();
+  pairs=0;
+  signals(s,block){
+    if(!block?.trades||!s.activity){
+      this.observed.delete(s.mint);
+      return 0;
+    }
+    const trades=block.trades;
+    let h=this.observed.get(s.mint);
+    if(!h||s.ts-h.ts>minute) h={pending:new Map(),seen:new Set()};
+    h.ts=s.ts;
+    this.observed.set(s.mint,h);
+    if(this.observed.size>1000)this.observed.delete(this.observed.keys().next().value);
+    const buyers=new Set();
+    // The history used here must predate the decision and exclude this mint.
+    for(const t of trades)if(t.side==='buy'&&t.ts<=s.ts&&t.ts>=s.ts-minute&&this.book.proven(t.wallet,s.ts,s.mint))buyers.add(t.wallet);
+    for(const t of [...trades].reverse()){
+      if(h.seen.has(t.signature)||t.ts>s.ts||t.ts<s.ts-minute)continue;
+      h.seen.add(t.signature);
+      const old=h.pending.get(t.wallet);
+      h.pending.delete(t.wallet);
+      if(!t.leg||!Number.isSafeInteger(t.leg.lamports)||t.leg.lamports<=0)continue;
+      if(t.side==='buy'){
+        h.pending.set(t.wallet,t);
+      }else if(t.side==='sell'&&old&&t.ts>old.ts&&old.leg.account===t.leg.account&&old.leg.units===t.leg.units){
+        if(this.book.record({wallet:t.wallet,mint:s.mint,complete:true,closedAt:t.ts,
+          costSol:old.leg.lamports/1e9,netReturn:t.leg.lamports/old.leg.lamports-1},s.ts))this.pairs++;
+      }
+    }
+    return buyers.size;
+  }
+}
+
+// One reference per rejected mint. Only later observed prices count. These
+// are price paths, never hypothetical fills, holdings, fees or portfolio P&L.
+class Rejections {
+  paths=new Map();
+  observe(s,decision){
+    if(s.migrated!==false||s.venue!=='pump-sol-curve'||!Number.isFinite(s.quoteTs)||
+       s.ts<s.quoteTs||s.ts-s.quoteTs>30000||!(s.vToken>0&&s.vSol>0))return;
+    const price=s.vSol/s.vToken;
+    const p=this.paths.get(s.mint);
+    if(!p){
+      if(decision.action==='skip'&&s.ageMs>=minute&&s.ageMs<=600000)
+        this.paths.set(s.mint,{ts:s.ts,price,reason:decision.reason,high:0,low:Infinity});
+      return;
+    }
+    if(s.ts<=p.ts||s.ts-p.ts>600000)return;
+    const ratio=price/p.price;
+    p.high=Math.max(p.high,ratio);p.low=Math.min(p.low,ratio);
+    if(!p.after5&&s.ts-p.ts>=300000)p.after5=ratio;
+  }
+  report(){
+    const all=[...this.paths.values()],seen=all.filter(p=>p.high>0);
+    const hits=k=>seen.filter(p=>p.high>=k).length;
+    return {rejectedMints:all.length,followed:seen.length,noLaterPrice:all.length-seen.length,
+      x2:hits(2),x5:hits(5),x10:hits(10),halved:seen.filter(p=>p.low<=.5).length,
+      observedAfter5m:seen.filter(p=>p.after5).length};
+  }
+}
+
+export class Lab {
+  constructor(referenceSolUsd,startedAt){
+    this.startedAt=startedAt;
+    this.wallets=new MatchedWallets();
+    this.mints=new Set();
+    this.counts={samples:0,eligibleAge:0,missingActivity:0,missingPriceChange:0,
+      actualDistribution:0,upperBound:0,above35:0,creatorSales:0,provenSignals:0};
+    this.arms=profiles.map(p=>({name:p.name,paths:new Rejections(),liquid:0,both:0,
+      engine:new Engine({...p,startingUsd:1000,referenceSolUsd,maxOpen:2,maxQuoteAgeMs:30000,maxSlip:.07})}));
+  }
+  open(){return new Set(this.arms.flatMap(a=>[...a.engine.positions.keys()]));}
+  missing(mint,ts){for(const a of this.arms)a.engine.markUnavailable(mint,ts);}
+  observe(raw,extra,blocked=false){
+    const proven=this.wallets.signals(raw,extra);
+    const s={...raw,risk:{...raw.risk},activity:raw.activity?{...raw.activity,provenWallets:proven}:null,
+      contextRiskBlock:blocked||raw.ageMs>600000};
+    const share=extra?.distribution?.share;
+    const measured=Number.isFinite(share)&&share>=0&&share<=1&&share<=s.risk.top10Share;
+    if(measured)s.risk.top10Share=share;
+    const c=this.counts;
+    c.samples++;this.mints.add(s.mint);
+    c[measured?'actualDistribution':'upperBound']++;
+    if(!s.activity)c.missingActivity++;
+    if(s.volatility==null)c.missingPriceChange++;
+    if(s.risk.creatorDump===true)c.creatorSales++;
+    if(proven)c.provenSignals++;
+    const eligible=!s.contextRiskBlock&&!s.migrated&&s.ageMs>=minute&&s.sameCreationBlock===false;
+    if(eligible){c.eligibleAge++;if(s.risk.top10Share>.35)c.above35++;}
+    return this.arms.map(a=>{
+      const e=a.engine;
+      if(eligible&&s.realSol>=e.c.minLiquiditySol){
+        a.liquid++;
+        if(Number.isFinite(s.risk.top10Share)&&s.risk.top10Share>=0&&s.risk.top10Share<=.35)a.both++;
+      }
+      const held=e.positions.has(s.mint);
+      const result=e.onSnapshot(s);
+      a.paths.observe(s,held?{}:result);
+      return {name:a.name,...result};
+    });
+  }
+  report(){
+    return {startedAt:this.startedAt,...this.counts,uniqueMints:this.mints.size,walletPairs:this.wallets.pairs,
+      arms:this.arms.map(a=>{
+        const e=a.engine,full=e.closed.filter(t=>!t.partial).length;
+        return {name:a.name,...e.report(),buys:full+e.positions.size,fullSales:full,partialSales:e.closed.length-full,
+          liquid:a.liquid,both:a.both,missed:a.paths.report(),dailyHalt:e.dailyHalt};
+      })};
+  }
+}
