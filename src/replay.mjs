@@ -32,8 +32,11 @@ for await(const line of lines){
   source=s.source;first ||= s.ts;last=s.ts;
   // Wallet scores must come from history, not user-supplied activity counts.
   s.activity={...s.activity,...wallets.signals(s.mint,s.ts)};
+  const review=context.at(s.mint,s.ts,s.source);
+  // Explicit high-risk observations restrict new paper entries, not fabricated exits.
+  s.contextRiskBlock=review.riskBlock===true;
   const result=engine.onSnapshot(s);
-  if(['buy','sell','partial'].includes(result.action))console.log(JSON.stringify({ts:s.ts,mint:s.mint,...result,context:context.at(s.mint,s.ts,s.source)}));
+  if(['buy','sell','partial'].includes(result.action))console.log(JSON.stringify({ts:s.ts,mint:s.mint,...result,context:review}));
 }
 console.log(JSON.stringify({source,records:n,contextReports,spanHours:first?(last-first)/3600000:0,
   caution:'Counterfactual only; source labels are supplied by the dataset, not independently verified. Synthetic results never establish profitability.',

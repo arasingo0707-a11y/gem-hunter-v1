@@ -1,7 +1,7 @@
 // Live FREE discovery/recording only. No paid trade subscriptions and no orders.
 import {appendFileSync, mkdirSync, statSync} from 'node:fs';
 import {join} from 'node:path';
-import {collectContext,validMint} from './context.mjs';
+import {collectContext,validMint,ContextBook} from './context.mjs';
 const dir=process.env.DATA_DIR||'data';
 mkdirSync(dir,{recursive:true,mode:0o700});
 const limit=Number(process.env.MAX_DAILY_RECORD_MB||25)*1024*1024;
@@ -11,7 +11,7 @@ if(process.env.PAPER_TRADING==='false')throw Error('Live trading is not implemen
 const watchMints=[...new Set((process.env.CONTEXT_WATCH_MINTS||'').split(',').map(x=>x.trim()).filter(Boolean))];
 if(watchMints.length>5||watchMints.some(x=>!validMint(x)))throw Error('CONTEXT_WATCH_MINTS: up to five Solana mint addresses');
 const url='wss://pumpportal.fun/api/data';
-let contextBusy=false;const lastFlags=new Map();
+let contextBusy=false;const lastFlags=new Map(),contextBook=new ContextBook();
 async function reviewWatchlist(){
   if(contextBusy||stopped)return;
   contextBusy=true;
@@ -19,8 +19,10 @@ async function reviewWatchlist(){
     for(const mint of watchMints){
       if(stopped)break;
       const report=await collectContext(mint); // free market lookup; never automatic X billing
-      write(report);console.log(JSON.stringify({type:'watch-context',mint,flags:report.flags}));
-      const key=report.flags.join(',');
+      if(!contextBook.add(report))continue;
+      const review=contextBook.at(mint,report.ts,report.source);
+      write({...report,review});console.log(JSON.stringify({type:'watch-context',mint,flags:review.flags,liquidity:review.liquidity}));
+      const key=review.flags.join(',');
       if(lastFlags.get(mint)!==key){
         lastFlags.set(mint,key);
         void notify('GEM Hunter — piyasa izleme (sanal işlem yok)\n'+mint+'\n'+(key||'Gözlem bayrağı yok'));
@@ -89,7 +91,7 @@ if(process.argv.includes('--check')){console.log(JSON.stringify({mode:'WATCH ONL
 else {
   connect();
   void reviewWatchlist();
-  const contextInterval=setInterval(()=>void reviewWatchlist(),300000);
+  const contextInterval=setInterval(()=>void reviewWatchlist(),60000);
   const interval=setInterval(()=>{
     const text=JSON.stringify(summary());console.log(text);
     try{write({type:'health',receivedAt:Date.now(),...summary()});}catch{errors++;}

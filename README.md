@@ -1,4 +1,4 @@
-# GEM Hunter V1.3 — araştırma / paper trading
+# GEM Hunter V1.4 — araştırma / paper trading
 
 **Gerçek işlem göndermez, cüzdan veya özel anahtar istemez.** Bu sürüm iki bağımsız moddan oluşur:
 
@@ -66,7 +66,7 @@ Bu sürüm gerçek para ile işlem açamaz. Canlı quote/RPC cüzdan ve güvenli
 
 ## V1.3 — Sosyal medya ve piyasa bağlamı
 
-Bu modül **analiz ve uyarı** içindir; alış/satış motorunun kararlarını henüz değiştirmez. Fiyat/likidite tahmini, işlem quote'u veya güvenlik denetimi değildir.
+Sosyal medya modülü **analiz ve uyarı** içindir; sosyal sinyaller alış/satış motorunun kararlarını değiştirmez. V1.4 ek risk kuralları aşağıda. Fiyat/likidite tahmini, işlem quote'u veya güvenlik denetimi değildir.
 
 - DEX Screener: mint adresini tam eşleştirir, Solana'daki geçerli en yüksek görünen USD likiditeli base pool'u seçer; fiyat, likidite, 5dk/1sa hacim ve değişim, alış/satış sayısı, paid boost kayıtları. WSOL/USDC havuzundan SOL trendi bağlamı. Henüz indekslenmemiş token = veri yok; sıfır fiyat kabul edilmez. Kaynak: https://docs.dexscreener.com/api/reference (halka açık ücretsiz API).
 - X: exact mint adresini içeren son bir saatlik gönderiler, benzersiz yazar sayısı, 15dk ilgi hızının önceki 45dk ile karşılaştırılması, tekrar eden metin ve yoğunlaşmış paylaşım, risk kelime sayısı. Bunlar bot/sahte hesap, olumlu duygu veya dolandırıcılık tespiti değildir. Kısıtlı/eksik örneklerde hız oranı hesaplanmaz. Sembol/isim araması yapılmaz; kontrat adresi yazılmayan gönderiler kapsam dışı kalır.
@@ -78,7 +78,16 @@ Bu modül **analiz ve uyarı** içindir; alış/satış motorunun kararlarını 
   npm run context -- SOLANA_MINT --x --save
   ```
   Docker ile `docker compose exec gem-hunter npm run context -- SOLANA_MINT --save`.
-- Ücretsiz periyodik piyasa yoklaması: .env içinde `CONTEXT_WATCH_MINTS` (virgülle ayrılmış, en çok 5 tam mint adresi). Discovery servisi her 5 dakikada kontrol eder; uyarı bayrağı değişince Telegram'a yollar, raporu günlük kayıt dosyasına ekler. **Otomatik X çağrısı yok.** Canlı portföy henüz olmadığı için liste kullanıcı tarafından seçilir.
-- Offline replay: `type: "context"`, aynı `source`, aynı mint ve kronolojik ts alanıyla snapshot kayıtları arasına yerleştirilebilir. Beş dakikadan eski/farklı kaynak/gelecekteki raporlar geçerli bağlam sayılmaz; açık simülasyon pozisyonuna gelen rapor `context-review` olarak yazılır. Sentetik demo bağlamı içerir. Gerçek ve sentetik veriler karıştırılmaz. Bağlamın mevcut stratejiye katkısı bağımsız 7 günlük değerlendirme ve stres testiyle ölçülmeden otomatik kararlara dahil edilmez.
+- Ücretsiz periyodik piyasa yoklaması: .env içinde `CONTEXT_WATCH_MINTS` (virgülle ayrılmış, en çok 5 tam mint adresi). Discovery servisi her 1 dakikada kontrol eder; uyarı bayrağı değişince Telegram'a yollar, raporu günlük kayıt dosyasına ekler. **Otomatik X çağrısı yok.** Canlı portföy henüz olmadığı için liste kullanıcı tarafından seçilir.
+- Offline replay: `type: "context"`, aynı `source`, aynı mint ve kronolojik ts alanıyla snapshot kayıtları arasına yerleştirilebilir. Beş dakikadan eski/farklı kaynak/gelecekteki raporlar geçerli bağlam sayılmaz; açık simülasyon pozisyonuna gelen rapor `context-review` olarak yazılır. Sentetik demo bağlamı içerir. Gerçek ve sentetik veriler karıştırılmaz. Sosyal medya sinyalleri otomatik alım/satımda kullanılmaz. V1.4 ciddi likidite/küme risklerinin yeni sanal alımları engelleme kuralı ayrıca değerlendirilmelidir.
 
 Canlı cüzdan/quote adaptörleri ve **otomatik olarak alınan tokenların canlı portföy takibi** henüz tamamlanmış değildir. API ağ erişimi ve Telegram gerçek hesap ile doğrulanmadan çalışıyor varsayılmamalıdır.
+
+## V1.4 — Likidite ve Bubblemaps küme riskleri
+
+- Seçilen en fazla beş token için ücretsiz piyasa gözlemi her 60 saniyede bir; aynı havuz (pair + quote mint) son 5 dakikalık likidite USD ve rezerv örnekleri ile karşılaştırılır. İlk çalıştırmada/restart sonrası geçmiş yoksa önce baseline biriktirir. Eşikler araştırma varsayımıdır: USD likiditesi %25 veya daha fazla düşmüşse uyarı, iki rezerv de en az %20 düşmüşse daha ciddi eşzamanlı rezerv düşüşü uyarısı. USD düşüşü tek başına LP çekimi değildir; iki rezerv düşüşü de zincir üzerindeki LP remove işlemine dair kanıt değildir.
+- Havuz değişimi, kayıp index verisi, eski geçmiş, farklı quote varlığı ayrı ele alınır. Görülmeyen havuz sıfır likidite sayılmaz. En fazla 20 görünür havuzdan, önceki ve yeni ana havuzun karşılaştırması yapılır. Geçici değişimler iki örnek arasında kaçabilir.
+- Bubblemaps resmi Data API: GET /v0/tokens/map/solana/{mint}. 80 holder varsayılan map; küme arz payı, en büyük küme ve holder sayısı, düzeltilmiş top-10 payı, 10 günden genç cüzdan payı, 10 büyük bağlı kümenin payı. Bilinen CEX/DEX/contract adresleri sağlayıcının varsayılan kümelendirmesinde hariç tutulur; kalan linkler tek kontrol veya manipülasyon ispatı değildir. bundles alanı gerçek launch-time aynı işlem demeti kanıtı değildir.
+- Varsayımsal yeni giriş veto eşikleri: en büyük bağlı küme %15, kümelendirilmiş top 10 %35, bağlı ilk 10 küme %30; %25 fresh wallet payı uyarı (tek başına veto değil). Ciddi aynı-havuz iki rezerv düşüşü de veto. Yalnız taze bağlamla offline paper alımı engellenir. Açık pozisyonda uyarı kaydedilir, satış uydurulmaz; alış/satış motorunun mevcut çıkış kuralları ve geçerli quote gerekliliği değişmez. Eksik/eskimiş cluster verisi bilinmiyor olarak kalır, güvenli anlamına gelmez.
+- B2B Data API 25 kredi temel map çağrısı (23 Aralık 2026 dokümanı); ücretli sorgu otomatik çalışmaz, key de tek başına yeterli değil. Manuel: hesabın API kredilerini kullanmayı onayladıysanız .env içinde BUBBLE_API_ENABLED=true ve BUBBLE_API_KEY ayarlayın. npm run context -- SOLANA_MINT --bubble --save. Bir çağrı, temel 80 limit, node metadata, refresh, history ve retry yok. Bu bir USD harcama limiti değildir. Kaynak: https://docs.bubblemaps.io/data/api/tokens/map ve https://docs.bubblemaps.io/data/api/tokens/metrics .
+- Canlı takip servisi Bubble sorgusu göndermez. Manuel raporlar kayıt dosyasından offline replay içine kronolojik olarak dahil edilebilir. Canlı LP instruction/authority doğrulaması, creator bazlı ortak fonlama ve koordineli satış analizi henüz yok. Bubble API ve DEX uçlarının gerçek VPS üzerinde canlı yanıt testi henüz yapılmadı.

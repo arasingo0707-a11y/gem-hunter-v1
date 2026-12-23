@@ -106,3 +106,9 @@ test('fee stress can block even strong signals',()=>{
   const x=s();x.fees.provider=.2;
   assert.equal(e.onSnapshot(x).action,'skip');
 });
+test('fresh severe context prevents new paper entry but cannot invent exit fills',()=>{
+  const e=new Engine();assert.equal(e.onSnapshot(s({contextRiskBlock:true})).reason,'context concentration/liquidity risk');
+  const f=new Engine();assert.equal(f.onSnapshot(s()).action,'buy');
+  const x=f.onSnapshot(later(1000,{contextRiskBlock:true,realSol:0}));
+  assert.equal(x.reason,'exit unfillable');assert.equal(f.report().open,1);assert.equal(f.report().exitLegs,0);
+});

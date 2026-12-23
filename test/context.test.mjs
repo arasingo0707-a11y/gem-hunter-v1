@@ -16,7 +16,7 @@ test('market uses exact base mint and largest valid pool, not symbol or wrong ch
   assert.ok(contextFlags(m,{status:'unknown'},{status:'disabled'}).includes('SELL_PRESSURE'));
 });
 test('missing pool does not imply zero price',()=>{
-  assert.deepEqual(marketSummary(mint,[]),{status:'no-indexed-pool'});
+  assert.deepEqual(marketSummary(mint,[]),{status:'no-indexed-pool',poolSnapshots:[]});
   assert.equal(marketSummary(mint,[pool({priceUsd:'0'})]).status,'no-indexed-pool');
 });
 test('social only counts exact case-sensitive address, unique post ids and time window',()=>{

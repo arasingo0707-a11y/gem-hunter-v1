@@ -1,13 +1,13 @@
 {
   "name": "gem-hunter-v1",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "build": "node --check src/engine.mjs && node --check src/feed.mjs && node --check src/replay.mjs && node --check src/wallets.mjs && node --check src/context.mjs && node --check src/context-cli.mjs",
+    "build": "node --check src/engine.mjs && node --check src/feed.mjs && node --check src/replay.mjs && node --check src/wallets.mjs && node --check src/context.mjs && node --check src/context-cli.mjs && node --check src/risk-context.mjs",
     "test": "node --test",
     "start": "node --env-file-if-exists=.env src/feed.mjs",
     "replay": "node src/replay.mjs",

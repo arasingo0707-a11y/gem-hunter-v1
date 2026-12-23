@@ -151,6 +151,7 @@ export class Engine {
     if(this.halted||this.dailyHalt)return this.reject('portfolio halt');
     if(s.ts<(this.cooldown.get(s.mint)??0))return this.reject('cooldown');
     if(this.positions.size>=this.c.maxOpen)return this.reject('position cap');
+    if(s.contextRiskBlock===true)return this.reject('context concentration/liquidity risk');
     const risk=entryRisk(s,this.c); if(risk)return this.reject(risk);
     if(score(s)<this.c.minScore)return this.reject('weak signal');
     const q=quote(s,'buy',this.c.positionUsd/s.solUsd,this.c);
