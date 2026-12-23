@@ -1,4 +1,4 @@
-# GEM Hunter V1.2 — araştırma / paper trading
+# GEM Hunter V1.3 — araştırma / paper trading
 
 **Gerçek işlem göndermez, cüzdan veya özel anahtar istemez.** Bu sürüm iki bağımsız moddan oluşur:
 
@@ -63,3 +63,22 @@ Snapshot alanları: mint, ts, quoteTs, solUsd, venue, migrated, sameCreationBloc
 4. Ücret/gecikme/slippage stres testi ve görülmemiş ikinci örneklem. 7 gün tek başına kârlılık kanıtı değildir.
 
 Bu sürüm gerçek para ile işlem açamaz. Canlı quote/RPC cüzdan ve güvenlik adaptörleri ile uzun ömürlü paper hesap durumu henüz yok; replay tekrar çalıştırılabilir, keşif kayıtları kalıcıdır. Bu aşamada cüzdana para yatırmayın.
+
+## V1.3 — Sosyal medya ve piyasa bağlamı
+
+Bu modül **analiz ve uyarı** içindir; alış/satış motorunun kararlarını henüz değiştirmez. Fiyat/likidite tahmini, işlem quote'u veya güvenlik denetimi değildir.
+
+- DEX Screener: mint adresini tam eşleştirir, Solana'daki geçerli en yüksek görünen USD likiditeli base pool'u seçer; fiyat, likidite, 5dk/1sa hacim ve değişim, alış/satış sayısı, paid boost kayıtları. WSOL/USDC havuzundan SOL trendi bağlamı. Henüz indekslenmemiş token = veri yok; sıfır fiyat kabul edilmez. Kaynak: https://docs.dexscreener.com/api/reference (halka açık ücretsiz API).
+- X: exact mint adresini içeren son bir saatlik gönderiler, benzersiz yazar sayısı, 15dk ilgi hızının önceki 45dk ile karşılaştırılması, tekrar eden metin ve yoğunlaşmış paylaşım, risk kelime sayısı. Bunlar bot/sahte hesap, olumlu duygu veya dolandırıcılık tespiti değildir. Kısıtlı/eksik örneklerde hız oranı hesaplanmaz. Sembol/isim araması yapılmaz; kontrat adresi yazılmayan gönderiler kapsam dışı kalır.
+- X API kullanım bazlı ücretlendirilir: https://docs.x.com/x-api/introduction . **Varsayılan X kapalı, anahtar olması bile tek başına yeterli değil.** Kullanıcı kendi X Developer Console bütçesini kontrol edip onaylamadan ücretli entegrasyonu açmayın. Tek manuel komut en çok 30 sonuçluk tek sorgu, sayfalama/otomatik retry yok. Bu bir dolar cinsinden harcama kotası değildir; kesin maliyet sağlayıcı tarafından belirlenir. Kimlik bilgileri .env içinde, asla GitHub'da değil.
+- Örnek (mint'i kendi token adresinizle değiştirin):
+  ```sh
+  npm run context -- SOLANA_MINT --save
+  # Yalnız kendi API kredisini harcamayı onayladıysanız, .env X_API_ENABLED=true + X_BEARER_TOKEN:
+  npm run context -- SOLANA_MINT --x --save
+  ```
+  Docker ile `docker compose exec gem-hunter npm run context -- SOLANA_MINT --save`.
+- Ücretsiz periyodik piyasa yoklaması: .env içinde `CONTEXT_WATCH_MINTS` (virgülle ayrılmış, en çok 5 tam mint adresi). Discovery servisi her 5 dakikada kontrol eder; uyarı bayrağı değişince Telegram'a yollar, raporu günlük kayıt dosyasına ekler. **Otomatik X çağrısı yok.** Canlı portföy henüz olmadığı için liste kullanıcı tarafından seçilir.
+- Offline replay: `type: "context"`, aynı `source`, aynı mint ve kronolojik ts alanıyla snapshot kayıtları arasına yerleştirilebilir. Beş dakikadan eski/farklı kaynak/gelecekteki raporlar geçerli bağlam sayılmaz; açık simülasyon pozisyonuna gelen rapor `context-review` olarak yazılır. Sentetik demo bağlamı içerir. Gerçek ve sentetik veriler karıştırılmaz. Bağlamın mevcut stratejiye katkısı bağımsız 7 günlük değerlendirme ve stres testiyle ölçülmeden otomatik kararlara dahil edilmez.
+
+Canlı cüzdan/quote adaptörleri ve **otomatik olarak alınan tokenların canlı portföy takibi** henüz tamamlanmış değildir. API ağ erişimi ve Telegram gerçek hesap ile doğrulanmadan çalışıyor varsayılmamalıdır.

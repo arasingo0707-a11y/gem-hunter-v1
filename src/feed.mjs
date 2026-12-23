@@ -1,12 +1,34 @@
 // Live FREE discovery/recording only. No paid trade subscriptions and no orders.
 import {appendFileSync, mkdirSync, statSync} from 'node:fs';
 import {join} from 'node:path';
+import {collectContext,validMint} from './context.mjs';
 const dir=process.env.DATA_DIR||'data';
 mkdirSync(dir,{recursive:true,mode:0o700});
 const limit=Number(process.env.MAX_DAILY_RECORD_MB||25)*1024*1024;
 if(!Number.isFinite(limit)||limit<=0||limit>500*1024*1024)throw Error('Invalid data limit');
 if(process.env.PAPER_TRADING==='false')throw Error('Live trading is not implemented');
+// User-selected watchlist only; no position engine runs in this collector.
+const watchMints=[...new Set((process.env.CONTEXT_WATCH_MINTS||'').split(',').map(x=>x.trim()).filter(Boolean))];
+if(watchMints.length>5||watchMints.some(x=>!validMint(x)))throw Error('CONTEXT_WATCH_MINTS: up to five Solana mint addresses');
 const url='wss://pumpportal.fun/api/data';
+let contextBusy=false;const lastFlags=new Map();
+async function reviewWatchlist(){
+  if(contextBusy||stopped)return;
+  contextBusy=true;
+  try{
+    for(const mint of watchMints){
+      if(stopped)break;
+      const report=await collectContext(mint); // free market lookup; never automatic X billing
+      write(report);console.log(JSON.stringify({type:'watch-context',mint,flags:report.flags}));
+      const key=report.flags.join(',');
+      if(lastFlags.get(mint)!==key){
+        lastFlags.set(mint,key);
+        void notify('GEM Hunter — piyasa izleme (sanal işlem yok)\n'+mint+'\n'+(key||'Gözlem bayrağı yok'));
+      }
+    }
+  }catch{errors++;console.warn('Context review failed');}
+  finally{contextBusy=false;}
+}
 let socket,timer,stopped=false,wait=1000,count=0,dropped=0,errors=0,lastEvent=0,connects=0;
 const seen=new Set();
 let date='',path='',size=0;
@@ -63,14 +85,16 @@ function connect(){
     timer=setTimeout(connect,delay);
   });
 }
-if(process.argv.includes('--check')){console.log(JSON.stringify({mode:'WATCH ONLY',dataDirectory:dir,limitBytes:limit,telegramConfigured:!!(process.env.TELEGRAM_BOT_TOKEN&&process.env.TELEGRAM_CHAT_ID)}));}
+if(process.argv.includes('--check')){console.log(JSON.stringify({mode:'WATCH ONLY',dataDirectory:dir,limitBytes:limit,watchlistCount:watchMints.length,telegramConfigured:!!(process.env.TELEGRAM_BOT_TOKEN&&process.env.TELEGRAM_CHAT_ID)}));}
 else {
   connect();
+  void reviewWatchlist();
+  const contextInterval=setInterval(()=>void reviewWatchlist(),300000);
   const interval=setInterval(()=>{
     const text=JSON.stringify(summary());console.log(text);
     try{write({type:'health',receivedAt:Date.now(),...summary()});}catch{errors++;}
     void notify('GEM Hunter — ücretsiz izleme özeti\n'+text);
   },3600000);
-  function stop(){stopped=true;clearInterval(interval);clearTimeout(timer);socket?.close();console.log(JSON.stringify(summary()));process.exit(0);}
+  function stop(){stopped=true;clearInterval(interval);clearInterval(contextInterval);clearTimeout(timer);socket?.close();console.log(JSON.stringify(summary()));process.exit(0);}
   process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }
