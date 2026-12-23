@@ -61,8 +61,8 @@ export function formatPaperTrade(mint,r){
 }
 
 export function formatLab(lab){
-  if(!lab)return 'V1.7 ilk yeni gözlemi bekliyor.';
-  const lines=['GEM Hunter V1.7 | Sanal karşılaştırma',date(lab.startedAt)+' itibarıyla • Her hesap 1.000 $',
+  if(!lab)return 'V1.8 ilk yeni gözlemi bekliyor.';
+  const lines=['GEM Hunter V1.8 | Sanal karşılaştırma',date(lab.startedAt)+' itibarıyla • Her hesap 1.000 $',
     lab.uniqueMints+' coin • '+lab.samples+' gözlem • Uygun zaman '+lab.eligibleAge,
     'Doğrulanan dağılım '+lab.actualDistribution+' • Üst sınır kullanılan '+lab.upperBound,
     'Eksik işlem geçmişi '+lab.missingActivity+' • Fiyat kıyası yok '+lab.missingPriceChange,
@@ -78,5 +78,62 @@ export function formatLab(lab){
     if(a.halted||a.dailyHalt)lines.push('Zarar limiti etkin.');
   }
   lines.push('Ret sonrası oranlar gözlenen fiyat hareketidir. Satış veya gerçekleşmiş getiri sayılmaz.');
+  return lines.join('\n');
+}
+
+const detailLabels={
+  mint:'yeni token basma yetkisi',freeze:'dondurma yetkisi',program:'token programı',
+  top10:'ölçülen ilk 10 payı %35 üzerinde',upper:'dağılım bilinmiyor, üst sınır %35 üzerinde',
+  share:'dağılım verisi',creator:'kurucu satışı',history:'işlem geçmişi',thin:'düşük SOL rezervi',
+  quote:'geçerli fiyat',comparison:'fiyat karşılaştırması',reserve:'rezerv verisi',flow:'işlem akışı göstergesi',
+  signatures:'imza sorgusu eksik',secondPage:'ikinci sayfa eksik',noRecords:'imza yok',
+  malformed:'kayıt tutarsız',truncated:'bir dakikalık geçmiş sığmadı',missingTx:'işlem alınamadı',
+  unparsed:'işlem türü veya bakiye doğrulanamadı',changedHead:'tarama sonunda işlem listesi değişti veya doğrulanamadı'
+};
+const translated=k=>Object.hasOwn(detailLabels,k)?detailLabels[k]:'belirsiz';
+export function formatHit(hits){
+  const first=hits[0];
+  const lines=['GEM Hunter V1.8 | Ret sonrası fiyat hareketi',first.mint,
+    'Gözlem '+date(first.ts)+' • Türkiye saati'];
+  for(const h of hits){
+    const {observed,unknown,reserve,share,measured,activityReady,comparisonReady}=h.detail;
+    const parts=[];
+    if(observed.length)parts.push('Gözlenen koşul — '+observed.map(translated).join(', '));
+    if(unknown.length)parts.push('Belirsiz — '+unknown.map(translated).join(', '));
+    if(!parts.length)parts.push(label(h.reason));
+    lines.push(h.name+' • '+h.levels.map(k=>k+'x').join(', ')+' • İlk ret '+date(h.rejectedAt),
+      parts.join(' / ')+(h.bought?' • Daha sonra sanal alım oldu':''),
+      'Ret anı • '+num(reserve,3)+' SOL • '+(measured?'İlk 10':'Arz üst sınırı')+' %'+num(100*share,2)+
+      ' • Geçmiş '+(activityReady?'tam':'eksik')+' • Fiyat kıyası '+(comparisonReady?'var':'yok'));
+  }
+  lines.push('İlk geçerli ret fiyatına göre ölçüldü. Satılabilirlik ve kâr belirsiz.');
+  return lines.join('\n');
+}
+
+export function formatQuality(lab,rpc,skips={}){
+  const lines=['GEM Hunter V1.8 | Veri kalitesi'];
+  const q=lab?.quality;
+  if(q){
+    lines.push('V1.8 gözlem '+q.samples+' • Genişletilen tarama '+q.expanded+' • Tamamlanan '+q.recovered,
+      'Fiyat kıyası yok • İlk ölçüm '+q.first+' • Önceki ölçüm kullanılamadı '+q.expired);
+    for(const [k,v] of Object.entries(q.issues))lines.push('• '+translated(k)+' '+v);
+    lines.push('Giriş retleri • V1.7 başlangıcından bu yana');
+    for(const arm of lab.arms){
+      const g=arm.groups;
+      lines.push(arm.name+' • Eksik veri '+g.unknown+' • Gözlenen koşul '+g.observed+' • İkisi '+g.mixed+' • Diğer '+g.other);
+    }
+    const causes=lab.arms.at(-1).causes;
+    const main=Object.entries(causes).sort((a,b)=>b[1]-a[1]).slice(0,4);
+    if(main.length)lines.push('Agresif • Birlikte görülebilen nedenler',...main.map(([k,v])=>translated(k)+' '+v));
+  }
+  if(rpc){
+    const o=rpc.outcomes;
+    lines.push('Solana RPC • Son başlatmadan bu yana',
+      'İstek '+rpc.calls+' • Başarılı yanıt '+(o.ok??0)+' • Boş '+(o.empty??0),
+      'Ortalama '+rpc.meanMs+' ms • En yavaş '+rpc.slowestMs+' ms',
+      'Hız sınırı '+(o.limited??0)+' • Erişim reddi '+(o.forbidden??0)+' • Zaman aşımı '+(o.timeout??0),
+      'Diğer hatalar '+['network','invalid','rpc','http'].reduce((n,k)=>n+(o[k]??0),0),
+      'Hesap yanıtı alınamadı '+(skips['rpc-state-missing']??0)+' • Durum doğrulanamadı '+(skips['state-unavailable']??0));
+  }
   return lines.join('\n');
 }

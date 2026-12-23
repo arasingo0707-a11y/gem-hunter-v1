@@ -106,3 +106,54 @@ test('round trip evidence needs a zero endpoint and actual signer debit',()=>{
   t.meta.postBalances[0]-=1000005000;
   assert.deepEqual(curveTrade(t,sig,candidate).leg,{units:'20',account:userToken,lamports:1000005000});
 });
+
+test('a missing buyer balance is not zero without on-chain initialization and vault evidence',()=>{
+  const sig=sg(5);
+  const t=tx(sig,[buyIx],[[userToken,wallet,0,20],[vault,curve,100,80]],2,ts-20000,1e9);
+  const k=t.meta.preTokenBalances.shift().accountIndex;
+  t.meta.preBalances[k]=0;t.meta.postTokenBalances[0].programId=TOKEN;
+  assert.equal(curveTrade(t,sig,candidate),null);
+  const info={owner:wallet,mint,account:userToken};
+  t.meta.innerInstructions=[{instructions:[{programId:TOKEN,parsed:{type:'initializeAccount3',info}}]}];
+  const trade=curveTrade(t,sig,candidate);
+  assert.equal(trade.initialized,true);assert.equal(trade.leg,null);
+  info.owner=creator;assert.equal(curveTrade(t,sig,candidate),null);
+  info.owner=wallet;t.meta.preBalances[k]=1;assert.equal(curveTrade(t,sig,candidate),null);
+  t.meta.preBalances[k]=0;t.meta.postTokenBalances[0].uiTokenAmount.amount='21';
+  assert.equal(curveTrade(t,sig,candidate),null);
+});
+
+function historyReader({second=3,changed=false,fail=false}={}){
+  const rows=Array.from({length:28},(_,i)=>({signature:sg(10+i),blockTime:ts/1000-i-10,err:null,slot:2}));
+  const calls=[];
+  return {calls,signatures:async(address,n,before)=>{
+    assert.equal(address,curve);calls.push(n);
+    if(n===16)return rows.slice(0,16);
+    if(n===12){assert.equal(before,rows[15].signature);return fail?null:rows.slice(16,16+second);}
+    assert.equal(n,1);return changed?[rows[1]]:[rows[0]];
+  },transaction:async sig=>{
+    const r=rows.find(r=>r.signature===sig);
+    return tx(sig,[buyIx],[[userToken,wallet,1,11],[vault,curve,100,90]],2,r.blockTime*1000,1e9);
+  },call:async m=>m==='getMultipleAccounts'?{context:{slot:3},value:accounts()}:ts/1000-8};
+}
+test('16+3 signatures produce 19 verified samples with no duplicated wallet',async()=>{
+  const reader=historyReader();
+  const r=await observeCandidate(candidate,60,{ts:ts-30000,spot:.0001},{reader,limit:16,clock:()=>ts});
+  assert.deepEqual(reader.calls,[16,12,1]);assert.equal(r.activityComplete,true);
+  assert.equal(r.research.trades.length,19);assert.equal(r.snapshot.activity.uniqueBuyers,1);
+  assert.equal(r.research.comparison,'ready');assert.equal(r.research.expanded,true);
+});
+test('second page unavailable, truncated, or changing never authorizes a buy',async()=>{
+  for(const [options,issue] of [[{fail:true},'secondPage'],[{second:12},'truncated'],[{changed:true},'changedHead']]){
+    const r=await observeCandidate(candidate,60,{ts:ts-121000,spot:.0001},{reader:historyReader(options),limit:16,clock:()=>ts});
+    assert.equal(r.research.historyIssue,issue);assert.equal(r.research.comparison,'expired');
+    assert.equal(r.snapshot.risk.creatorDump,null);assert.equal(r.snapshot.activity,null);
+    assert.equal(r.snapshot.mevRisk,null);assert.equal(r.activityComplete,false);
+  }
+});
+test('missing transaction, unrecognized swap and duplicate page are separate data gaps',()=>{
+  const sig=sg(4),r={signature:sig,err:null,blockTime:ts/1000-20};
+  assert.equal(summarizeTrades([r],new Map(),candidate,ts,creator).issue,'missingTx');
+  assert.equal(summarizeTrades([r],new Map([[sig,tx(sig,[],[],2,ts-20000)]]),candidate,ts,creator).issue,'unparsed');
+  assert.equal(summarizeTrades([r,r],new Map(),candidate,ts,creator).issue,'malformed');
+});

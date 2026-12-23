@@ -74,6 +74,24 @@ function tokenDelta(t,keys,account,mint){
   const a=safeAmount(pre?.uiTokenAmount?.amount),b=safeAmount(post?.uiTokenAmount?.amount);
   if(a===null||b===null)return null;return {delta:b-a,owner:pre.owner??post.owner,before:a,after:b,stable:pre.owner===post.owner};
 }
+// A missing pre-token row alone cannot establish a new account. Require
+// initialization by the actual token program and an exact vault counterpart.
+// The creation deposit is not a closed trading sample for WalletBook.
+function initializedBuyer(t,x,account,mint,wallet,vault){
+  const k=x.keys.indexOf(account);
+  if(k<0||t.meta.preBalances?.[k]!==0||!(t.meta.postBalances?.[k]>0)||
+     !Array.isArray(t.meta.preTokenBalances)||t.meta.preTokenBalances.some(b=>b.accountIndex===k))return null;
+  const post=t.meta.postTokenBalances?.filter(b=>b.accountIndex===k);
+  if(post?.length!==1||post[0].owner!==wallet||post[0].mint!==mint||
+     ![TOKEN,TOKEN22].includes(post[0].programId))return null;
+  const amount=safeAmount(post[0].uiTokenAmount?.amount);
+  if(amount===null||amount<=0n||amount!==-vault.delta)return null;
+  const init=x.instructions.filter(i=>i.programId===post[0].programId&&
+    ['initializeAccount','initializeAccount2','initializeAccount3'].includes(i.parsed?.type)&&
+    i.parsed?.info?.account===account);
+  if(init.length!==1||init[0].parsed.info.owner!==wallet||init[0].parsed.info.mint!==mint)return null;
+  return {owner:wallet,delta:amount,stable:false,initialized:true};
+}
 export function curveTrade(t,sig,candidate){
   const x=txInfo(t,sig);if(!x)return null;
   const found=[];
@@ -83,7 +101,9 @@ export function curveTrade(t,sig,candidate){
     const mint=a[modern?1:2],curve=a[modern?10:3],vault=a[modern?11:4],wallet=a[modern?13:6],userAccount=a[modern?14:5];
     if(mint!==candidate.mint||curve!==candidate.curve||vault!==candidate.vault)continue;
     if(!x.signers.has(wallet)||!pubkey(userAccount)||userAccount===vault)return null;
-    const user=tokenDelta(t,x.keys,userAccount,mint),v=tokenDelta(t,x.keys,vault,mint),k=x.keys.indexOf(curve);
+    const v=tokenDelta(t,x.keys,vault,mint),k=x.keys.indexOf(curve);
+    const user=tokenDelta(t,x.keys,userAccount,mint)??(buy&&v&&v.stable&&v.owner===curve?
+      initializedBuyer(t,x,userAccount,mint,wallet,v):null);
     const pre=t.meta.preBalances?.[k],post=t.meta.postBalances?.[k];
     if(!user||!v||user.owner!==wallet||!Number.isSafeInteger(pre)||!Number.isSafeInteger(post))return null;
     if(buy&&!(user.delta>0n&&v.delta<0n&&post>pre)||sell&&!(user.delta<0n&&v.delta>0n&&post<pre))return null;
@@ -97,31 +117,47 @@ export function curveTrade(t,sig,candidate){
       (buy?user.before===0n:user.after===0n)&&Number.isSafeInteger(lamports)&&lamports>0&&
       (buy?t.meta.preBalances[0]>t.meta.postBalances[0]:t.meta.preBalances[0]<t.meta.postBalances[0])?
       {lamports,account:userAccount,units:String(buy?user.after:user.before)}:null;
-    found.push({wallet,leg,side:buy?'buy':'sell',sol:Math.abs(post-pre)/1e9,ts:t.blockTime*1000,signature:sig});
+    found.push({wallet,leg,...(user.initialized?{initialized:true}:{}),side:buy?'buy':'sell',sol:Math.abs(post-pre)/1e9,ts:t.blockTime*1000,signature:sig});
   }
   // Transaction-wide balance deltas must not be counted multiple times.
   return found.length===1?found[0]:null;
 }
+// Pull at most one additional page. An unavailable or ambiguous page is
+// missing evidence, never a claim that there were no trades.
+export async function signatureWindow(reader,curve,limit,now){
+  const first=await reader.signatures(curve,limit);
+  if(!Array.isArray(first)||first.length>limit)return {rows:[],limit,issue:'signatures'};
+  const last=first.at(-1);
+  if(limit!==16||first.length<16||!n(last?.blockTime)||last.blockTime*1000<now-60000)
+    return {rows:first,limit};
+  if(!sigValid(last.signature))return {rows:[],limit,issue:'malformed'};
+  const more=await reader.signatures(curve,12,last.signature);
+  if(!Array.isArray(more)||more.length>12)return {rows:[],limit:28,issue:'secondPage'};
+  return {rows:first.concat(more),limit:28};
+}
+
 export function summarizeTrades(rows,txs,candidate,now,creator,windowMs=60000,limit=8){
   const cutoff=now-windowMs;
-  if(!Array.isArray(rows)||!rows.length||rows.some(r=>!n(r.blockTime)))return {complete:false,trades:[]};
-  // Oldest visible signature must precede window, OR query returned fewer than fixed limit,
-  // with no unresolved successful transaction in the window.
-  let complete=rows.length<limit||rows[rows.length-1].blockTime*1000<cutoff;
-  if(new Set(rows.map(r=>r.signature)).size!==rows.length||rows.some((r,i)=>i>0&&r.blockTime>rows[i-1].blockTime))complete=false;
+  const incomplete=issue=>({complete:false,trades:[],issue});
+  if(!Array.isArray(rows)||!rows.length)return incomplete('noRecords');
+  if(rows.length>limit||rows.some((r,i)=>!n(r?.blockTime)||r.blockTime*1000>now||
+     !sigValid(r.signature)||!Object.hasOwn(r,'err')||(i>0&&r.blockTime>rows[i-1].blockTime))||
+     new Set(rows.map(r=>r.signature)).size!==rows.length)return incomplete('malformed');
+  if(rows.length===limit&&rows.at(-1).blockTime*1000>=cutoff)return incomplete('truncated');
   const trades=[];
   for(const r of rows){
-    if(r.blockTime*1000>now){complete=false;continue;}
     if(r.blockTime*1000<cutoff||r.err!==null)continue;
-    const t=txs.get(r.signature);if(!t){complete=false;continue;}
+    const t=txs.get(r.signature);
+    if(!t)return incomplete('missingTx');
+    if(t.blockTime!==r.blockTime||r.slot!==undefined&&r.slot!==t.slot)return incomplete('malformed');
     const trade=curveTrade(t,r.signature,candidate);
-    if(!trade){complete=false;continue;}
+    if(!trade)return incomplete('unparsed');
     trades.push(trade);
   }
   const buys=trades.filter(t=>t.side==='buy'),sells=trades.filter(t=>t.side==='sell');
   const buySol=buys.reduce((s,t)=>s+t.sol,0),sellSol=sells.reduce((s,t)=>s+t.sol,0);
-  return {complete,trades,uniqueBuyers:new Set(buys.map(t=>t.wallet)).size,uniqueSellers:new Set(sells.map(t=>t.wallet)).size,
-    buySol,sellSol,creatorDump:complete?sells.some(t=>t.wallet===creator):null,
+  return {complete:true,trades,uniqueBuyers:new Set(buys.map(t=>t.wallet)).size,uniqueSellers:new Set(sells.map(t=>t.wallet)).size,
+    buySol,sellSol,creatorDump:sells.some(t=>t.wallet===creator),
     earlyWallets:new Set(buys.filter(t=>t.ts-candidate.createdAt<=120000&&t.ts>=candidate.createdAt).map(t=>t.wallet)).size};
 }
 export const feeAssumptions=Object.freeze({curve:.0125,provider:.005,networkSol:.000005,prioritySol:.0002,tipSol:.0001,accountSol:.002});
@@ -131,7 +167,7 @@ export async function solUsd(fetcher=fetch){
     return x.data?.base==='SOL'&&x.data?.currency==='USD'&&n(v)&&v>0?v:null;
   }catch{return null;}
 }
-export async function observeCandidate(candidate,price,previous,{reader=new RpcReader({maxCalls:22,delayMs:350}),clock=Date.now,limit=8,census=false}={}){
+export async function observeCandidate(candidate,price,previous,{reader=new RpcReader({maxCalls:36,delayMs:350}),clock=Date.now,limit=8,census=false}={}){
   const started=clock();
   if(!candidate.createdAt){
     const create=await reader.transaction(candidate.signature);
@@ -140,12 +176,21 @@ export async function observeCandidate(candidate,price,previous,{reader=new RpcR
     candidate={...candidate,...verified};
   }
   if(![8,16].includes(limit))throw Error('Invalid sample limit');
-  const rows=await reader.signatures(candidate.curve,limit),txs=new Map();
-  if(Array.isArray(rows))for(const r of rows){
-    if(r.err===null&&n(r.blockTime)&&r.blockTime*1000>=started-60000)txs.set(r.signature,await reader.transaction(r.signature));
-  }
+  const page=await signatureWindow(reader,candidate.curve,limit,started);
+  const {rows}=page,txs=new Map();
+  // Avoid spending the transaction budget on an already truncated window.
+  if(!page.issue&&!(rows.length===page.limit&&rows.at(-1)?.blockTime*1000>=started-60000)){
+    for(const r of rows){
+      if(r?.err!==null||!n(r.blockTime)||r.blockTime*1000<started-60000||!sigValid(r.signature))continue;
+      if(txs.has(r.signature)||reader.stopped)break;
+      const tx=await reader.transaction(r.signature);
+      txs.set(r.signature,tx);
+      if(!tx)break;
+    }
+  }else if(!page.issue)page.issue='truncated';
   const res=await reader.call('getMultipleAccounts',[[candidate.curve,candidate.mint,candidate.vault],{encoding:'base64',commitment:'finalized'}]);
-  const now=clock(),state=decodeState(candidate,res?.value);
+  if(!res)return {status:'rpc-state-missing',candidate};
+  const state=decodeState(candidate,res.value);
   if(!state||!n(price)||price<=0||!Number.isSafeInteger(res?.context?.slot))return {status:'state-unavailable',candidate};
   // Finalized slot's block time is required; do not equate receipt timestamp with chain freshness.
   const blockTime=await reader.call('getBlockTime',[res.context.slot]);
@@ -157,16 +202,22 @@ export async function observeCandidate(candidate,price,previous,{reader=new RpcR
     censusUnavailable=!r;
     owners=distribution(candidate,res.value,res.context.slot,r);
   }
+  if(page.limit===28&&!page.issue){
+    const head=await reader.signatures(candidate.curve,1);
+    if(!Array.isArray(head)||head[0]?.signature!==rows[0]?.signature)page.issue='changedHead';
+  }
   const ts=clock(),quoteTs=n(blockTime)?blockTime*1000:null;
   if(quoteTs===null||quoteTs>ts||ts-quoteTs>60000)return {status:'chain-time-unknown-or-stale',candidate};
-  const activity=summarizeTrades(rows,txs,candidate,ts,state.creator,60000,limit);
+  const activity=page.issue?{complete:false,issue:page.issue}:
+    summarizeTrades(rows,txs,candidate,ts,state.creator,60000,page.limit);
   const spot=state.vSol/state.vToken;
-  const move=previous&&ts-previous.ts<=120000?spot/previous.spot-1:null;
+  const move=previous&&n(previous.spot)&&previous.spot>0&&ts>previous.ts&&ts-previous.ts<=120000?spot/previous.spot-1:null;
   const momentum=move??0,volatility=move===null?null:Math.abs(move);
   const adverse=volatility;
   const observedMevProxy=activity.complete&&volatility!==null?volatility>.10||activity.sellSol>activity.buySol*2:null;
   return {status:'snapshot',candidate,activityComplete:activity.complete,
-    research:{version:17,distribution:owners,censusUnavailable,trades:activity.complete?activity.trades:null},marker:{ts,spot},
+    research:{version:18,expanded:page.limit===28,historyIssue:activity.issue??null,
+      comparison:move!==null?'ready':previous?'expired':'first',distribution:owners,censusUnavailable,trades:activity.complete?activity.trades:null},marker:{ts,spot},
     snapshot:{type:'snapshot',source:'observed-snapshot',mint:candidate.mint,ts,quoteTs,
       venue:'pump-sol-curve',migrated:state.migrated,sameCreationBlock:res.context.slot<=candidate.slot,
       ageMs:ts-candidate.createdAt,solUsd:price,vSol:state.vSol,vToken:state.vToken,realSol:state.realSol,realToken:state.realToken,

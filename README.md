@@ -1,4 +1,4 @@
-# GEM Hunter V1.7 | Üç sanal strateji
+# GEM Hunter V1.8 | Veri kalitesi ve ret takibi
 
 Yalnızca simülasyon çalışır. Program emir göndermez, özel anahtar istemez ve ücretli veri akışı açmaz. Mevcut yedi günlük pilotun bitiş tarihi değişmez. İlk pilot hesabı kayıtlı bakiyesi ve eski karar kurallarıyla devam eder. Tarama hızı ve veri kapsamı değiştiği için güncelleme öncesi ve sonrası gözlemler farklı olabilir.
 
@@ -7,10 +7,10 @@ Yalnızca simülasyon çalışır. Program emir göndermez, özel anahtar isteme
 Sunucuda proje klasöründen çalıştırın.
 
 ```sh
-git pull --ff-only && sh upgrade-v17.sh
+git pull --ff-only origin main && sh upgrade-v18.sh
 ```
 
-Komut imajı oluşturur, mevcut kayıtları kontrol eder ve geçmiş gözlemler üzerinden ayrı bir deneme raporu basar. Sonra pilotu kısa süre durdurur, ana dizininizde gem-hunter-backup ile başlayan özel bir klasöre günlük yedeği alır ve aynı veri biriminden yeniden başlatır. Bu sırada Telegram durdurma mesajı gelebilir. Eski ve yeni botu aynı anda açmayın. Hata olursa kayıtları, .env dosyasını ve kilidi silmeyin. Durumu kontrol etmek için aşağıdaki komutları kullanın.
+Komut imajı oluşturur, mevcut kayıtları kontrol eder ve V1.7 ile başlayan karşılaştırmanın özetini ve kayıtlı ilk 2x gözleminin ret nedenlerini gösterir. Sonra pilotu kısa süre durdurur, ana dizininizde gem-hunter-backup ile başlayan özel bir klasöre günlük yedeği alır ve aynı veri biriminden yeniden başlatır. Bu sırada Telegram durdurma mesajı gelebilir. Eski ve yeni botu aynı anda açmayın. Hata olursa kayıtları, .env dosyasını ve kilidi silmeyin. Durumu kontrol etmek için aşağıdaki komutları kullanın.
 
 ```sh
 docker compose ps
@@ -19,7 +19,24 @@ docker compose logs --tail 10 gem-hunter
 
 Güncelleme sonrasında geçmişi yeniden incelemek için `docker compose exec -T gem-hunter npm run paper:compare` komutunu kullanın. Komut dosyaya yazmaz. Eski raporlardaki eksik cüzdan verilerini geriye dönük üretmez. Geçmişte yalnızca o sırada izlenen coinlerden alınmış örnekler vardır. Takibi kesilen pozisyonların çıkışları belirsiz kalabilir.
 
-## Yeni karşılaştırma
+## V1.8 raporlarını okuma
+
+Telegram saatlik portföy mesajını ayrı bir veri kalitesi mesajı izler. İsterseniz sunucuda aşağıdaki komutla hesapları ve son ret örneklerini görüntüleyebilirsiniz. Komut veri dosyasını değiştirmez ve Telegram mesajı göndermez.
+
+```sh
+docker exec gem-hunter-v1-gem-hunter-1 npm run paper:status
+```
+
+- **Kapsam** V1.7 sanal hesapları ve ilk pilotun başlangıcı korunur. Yeni veri kalitesi ölçümleri V1.8 ile başlar. RPC sayaçları süreç yeniden başlatıldığında sıfırlanır ve saatlik Telegram mesajı ile Docker günlüklerinde gösterilir. Yöntem bazında süreler JSON günlüklerindedir.
+- **Tarama** Bir dakikalık aralık ilk 16 imzaya sığmazsa son imzadan geriye 12 kayıt daha istenir. Yeni sayfanın kayıp, tekrarlı veya yetersiz olması, tarama sırasında listenin başının değişmesi ve doğrulanamayan başarılı işlemler eksik veri sayılır. Bir gözlem en fazla 36 RPC isteği kullanır. İstekler arasında en az 350 ms hedeflenir. 403 veya 429 yanıtı bir dakikalık bekleme başlatır. Ücretli hizmet kullanılmaz.
+- **Hesap doğrulama** Yeni alıcı hesabında önceki token bakiyesi yoksa aynı işlemde token programının doğrulanmış hesap açılışı, başlangıçta sıfır lamport, doğru sahip ve mint, eşleşen kasa azalışı gerekir. Bu hareket cüzdanın kârlı kapanış örneği sayılmaz.
+- **Yeniden kontrol** Açık pozisyonlar önceliğini korur. En az 1 SOL rezervli adaylar, yeni adaylar ve gecikmiş kontroller arasında sırasıyla iki, bir ve bir sıra paylaşılır. Boş sıralar atlanır. En fazla dört aday öncelikli kuyrukta tutulur. Fiyat kıyası için önceki gözlem en çok 120 saniyelik olabilir.
+- **Ret nedeni** İlk engelde gözlenen koşul, eksik veri veya ikisinin aynı anda bulunması ayrı sayılır. Diğer retler puan, kayma ve portföy sınırlarını da kapsar. Arz üst sınırı tek başına gerçek yoğunlaşma kanıtı sayılmaz. V1.7 kayıtlarında yer almayan geçmiş ayrıntıları bilinmiyor olarak kalır.
+- **Ret sonrası hareket** İlk geçerli ret fiyatından sonraki on dakikada gözlenen 2x, 5x ve 10x geçişlerinde her profil ve seviye için bir kez bildirim denenir. Aynı gözlemdeki geçişler birlikte gösterilir. Eski bildirimler açılışta tekrar gönderilmez. Fiyat hareketi satış yapılabileceğini veya kâr elde edileceğini göstermez. Konsol özeti ilk geçişi ve en son beş gözlemi içerir.
+
+Teknik kaynaklar [Solana işlem geçmişi](https://solana.com/docs/rpc/http/getsignaturesforaddress), [işlem yapıları](https://solana.com/docs/rpc/json-structures) ve [token hesapları](https://solana.com/docs/tokens/basics/create-token-account).
+
+## V1.7 ile başlayan karşılaştırma
 
 İlk yeni gözlemde, aynı SOL/USD kuru ve 1.000'er sanal dolarla bağımsız üç hesap açılır. Her hesap aynı sırayla aynı anlık verileri alır. Karşılaştırma ilk pilot ile aynı anda biter. Her yeni başlatmada hesaplar kayıtlı gözlemlerden yeniden oluşturulur.
 
@@ -31,7 +48,7 @@ Güncelleme sonrasında geçmişi yeniden incelemek için `docker compose exec -
 
 Her hesap aynı anda en fazla iki açık pozisyon taşır. Fiyat kayması sınırı %7, ilk on sahip için eşik %35. Satış kapasitesi, tahmini masraflar, eksik veya eski veri ve zarar sınırları korunur. Telegram raporunun ilk bölümü ilk pilotu, ikinci bölümü güncelleme sonrası üç hesabı gösterir. Bunların bakiyelerini toplamayın. Mevcut profili de yeni dağılım ve cüzdan verilerini kullanır. Kıyaslamada birkaç parametre birlikte değişir. Sonuç farkı tek başına bir değişkene bağlanamaz.
 
-- **Veri toplama** Tek ücretsiz yeni token bağlantısı kullanılır. Kuyruk altı aday ve ayrı bir gecikmeli takip listesi içerir. 12 saniyelik tarama hedefi, 16 imzaya kadar inceleme ve açık pozisyonlar için dönüşümlü öncelik vardır. RPC sınırlaması ve hatalar gerçek hızı etkiler. Başarısız bir gözlem, satış yapıldığı anlamına gelmez. Günlük dosyası 160 MiB sınırında durur.
+- **Veri toplama** Tek ücretsiz yeni token bağlantısı kullanılır. Kuyruk altı aday ve ayrı bir gecikmeli takip listesi içerir. 12 saniyelik tarama hedefi, gerektiğinde 28 imzaya kadar inceleme ve açık pozisyonlar için dönüşümlü öncelik vardır. RPC sınırlaması ve hatalar gerçek hızı etkiler. Başarısız bir gözlem, satış yapıldığı anlamına gelmez. Günlük dosyası 160 MiB sınırında durur.
 - **Dağılım** En az 1 SOL olan uygun eğrilerde Solana getProgramAccounts ile mint filtresi uygulanır. En fazla 5.000 hesapta aynı sahip adresinin bakiyeleri toplanır. Doğrulanan eğri kasası sıralama dışında tutulur. Toplam arz, kasa ve yakın finalized slot kontrol edilir. Tek kişi birden fazla adrese sahip olabilir. Servis yanıt vermezse on dakika beklenir. Eksik veya tutarsız veride kasa dışındaki tüm arzı kapsayan ihtiyatlı üst sınır korunur.
 - **Cüzdan geçmişi** Yalnızca örnekte görülen, tek imzalı, sıfır bakiyeden başlayıp aynı token hesabında aynı miktarı satarak kapanan basit işlem çiftleri kaydedilir. Ödeyenin SOL bakiye farkı kullanılır. Eksik pencere, kısmi satış ve belirsiz hareketler dışlanır. Son 30 günde mevcut coin dışında en az 10 farklı kapanmış örnek, pozitif toplam net sonuç ve en az %60 kârlı örnek aranır. Geçmiş otomatik olarak birikir. Bu kısıtlı örnek hesabın tam geçmişini temsil etmez.
 - **Reddedilen coinler** İlk geçerli ret fiyatından sonraki on dakikada gözlenebilen en yüksek ve düşük rezerv fiyatları izlenir. 2x, 5x ve 10x sayaçları iç içedir. Aynı coin yarıya da düşmüş olabilir. Takip edilen coin sayısı ayrıca gösterilir. Göç sonrası, eski ve eksik fiyatlar sayılmaz. Bu istatistikler portföye girmez.

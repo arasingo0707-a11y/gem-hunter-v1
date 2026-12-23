@@ -167,25 +167,48 @@ export function analyzeEvidence({sales=[],funding=[],withdrawals=[],migrations=[
 }
 // Hard-bounded read-only RPC client. No retries; throttle calls to respect public RPC.
 export class RpcReader{
-  constructor({fetcher=fetch,delayMs=350,maxCalls=36,url=RPC_URL}={}){
+  constructor({fetcher=fetch,delayMs=350,maxCalls=36,url=RPC_URL,stats=null}={}){
     if(url!==RPC_URL)throw Error('Only the public mainnet endpoint is enabled');
-    this.fetcher=fetcher;this.delayMs=delayMs;this.maxCalls=Math.min(36,Math.max(1,maxCalls));this.calls=0;this.errors=0;this.last=0;this.stopped=false;this.started=Date.now();
+    this.stats=stats;this.fetcher=fetcher;this.delayMs=delayMs;this.maxCalls=Math.min(36,Math.max(1,maxCalls));this.calls=0;this.errors=0;this.last=0;this.stopped=false;this.started=Date.now();
   }
   async call(method,params){
     if(this.stopped||this.calls>=this.maxCalls||Date.now()-this.started>45000||this.errors>=3)return null;
     if(!['getAccountInfo','getSignaturesForAddress','getTransaction','getMultipleAccounts','getBlockTime','getProgramAccounts'].includes(method))throw Error('Unapproved RPC method');
     if(this.delayMs>0)await sleep(Math.max(0,this.delayMs-(Date.now()-this.last)));
-    this.last=Date.now();const id=++this.calls;
+    this.last=Date.now();
+    const started=this.last,id=++this.calls;
+    let outcome='network';
     try{
       const res=await this.fetcher(RPC_URL,{method:'POST',headers:{'content-type':'application/json'},redirect:'error',
         signal:AbortSignal.timeout(8000),body:JSON.stringify({jsonrpc:'2.0',id,method,params})});
-      if(!res.ok){this.errors++;if(res.status===429||res.status===403)this.stopped=true;return null;}
-      const raw=await res.text();if(raw.length>3_000_000){this.errors++;return null;}
-      const x=JSON.parse(raw);if(x.id!==id||x.error||!Object.hasOwn(x,'result')){this.errors++;return null;}
+      if(!res.ok){
+        outcome=res.status===429?'limited':res.status===403?'forbidden':'http';
+        if(res.status===429||res.status===403)this.stopped=true;
+        return null;
+      }
+      const raw=await res.text();
+      outcome='invalid';
+      if(raw.length>3_000_000)return null;
+      const x=JSON.parse(raw);
+      if(x?.id!==id)return null;
+      if(x.error){outcome='rpc';return null;}
+      if(!Object.hasOwn(x,'result'))return null;
+      if(x.result===null){outcome='empty';return null;}
+      outcome='ok';
       return x.result;
-    }catch{this.errors++;return null;}
+    }catch(error){
+      if(error?.name==='TimeoutError'||error?.name==='AbortError')outcome='timeout';
+      return null;
+    }finally{
+      if(outcome!=='ok'&&outcome!=='empty')this.errors++;
+      this.stats?.record(method,outcome,Math.max(0,Date.now()-started));
+    }
   }
-  async signatures(address,limit){return this.call('getSignaturesForAddress',[address,{limit,commitment:'finalized'}]);}
+  async signatures(address,limit,before){
+    const options={limit,commitment:'finalized'};
+    if(before!==undefined)options.before=before;
+    return this.call('getSignaturesForAddress',[address,options]);
+  }
   async transaction(sig){return this.call('getTransaction',[sig,{encoding:'jsonParsed',commitment:'finalized',maxSupportedTransactionVersion:0}]);}
 }
 export async function collectForensics(mint,{poolAddress=null,wallets=[],excluded=[],reader=new RpcReader(),clock=Date.now}={}){

@@ -1,5 +1,6 @@
 // Independent paper accounts. Identical inputs, no signing or order endpoints.
 import {Engine} from './engine.mjs';
+import {explainSkip} from './quality.mjs';
 import {WalletBook} from './wallets.mjs';
 
 export const profiles=[
@@ -50,20 +51,25 @@ export class MatchedWallets {
 // are price paths, never hypothetical fills, holdings, fees or portfolio P&L.
 class Rejections {
   paths=new Map();
-  observe(s,decision){
+  observe(s,decision,detail){
     if(s.migrated!==false||s.venue!=='pump-sol-curve'||!Number.isFinite(s.quoteTs)||
        s.ts<s.quoteTs||s.ts-s.quoteTs>30000||!(s.vToken>0&&s.vSol>0))return;
     const price=s.vSol/s.vToken;
     const p=this.paths.get(s.mint);
     if(!p){
       if(decision.action==='skip'&&s.ageMs>=minute&&s.ageMs<=600000)
-        this.paths.set(s.mint,{ts:s.ts,price,reason:decision.reason,high:0,low:Infinity});
+        this.paths.set(s.mint,{ts:s.ts,price,reason:decision.reason,detail,high:0,low:Infinity});
       return;
     }
     if(s.ts<=p.ts||s.ts-p.ts>600000)return;
+    if(decision.action==='buy')p.bought=true;
+    const before=p.high;
     const ratio=price/p.price;
     p.high=Math.max(p.high,ratio);p.low=Math.min(p.low,ratio);
     if(!p.after5&&s.ts-p.ts>=300000)p.after5=ratio;
+    const levels=[2,5,10].filter(k=>before<k&&ratio>=k);
+    if(levels.length)return {mint:s.mint,levels,reason:p.reason,detail:p.detail,ts:s.ts,
+      rejectedAt:p.ts,bought:p.bought===true};
   }
   report(){
     const all=[...this.paths.values()],seen=all.filter(p=>p.high>0);
@@ -78,10 +84,13 @@ export class Lab {
   constructor(referenceSolUsd,startedAt){
     this.startedAt=startedAt;
     this.wallets=new MatchedWallets();
+    this.highlights=[];
+    this.quality={samples:0,expanded:0,recovered:0,first:0,expired:0,issues:{}};
     this.mints=new Set();
     this.counts={samples:0,eligibleAge:0,missingActivity:0,missingPriceChange:0,
       actualDistribution:0,upperBound:0,above35:0,creatorSales:0,provenSignals:0};
     this.arms=profiles.map(p=>({name:p.name,paths:new Rejections(),liquid:0,both:0,
+      groups:{unknown:0,observed:0,mixed:0,other:0},causes:{},
       engine:new Engine({...p,startingUsd:1000,referenceSolUsd,maxOpen:2,maxQuoteAgeMs:30000,maxSlip:.07})}));
   }
   open(){return new Set(this.arms.flatMap(a=>[...a.engine.positions.keys()]));}
@@ -93,6 +102,14 @@ export class Lab {
     const share=extra?.distribution?.share;
     const measured=Number.isFinite(share)&&share>=0&&share<=1&&share<=s.risk.top10Share;
     if(measured)s.risk.top10Share=share;
+    if(extra?.version===18){
+      const q=this.quality;
+      q.samples++;
+      if(extra.expanded){q.expanded++;if(s.activity)q.recovered++;}
+      if(extra.comparison==='first')q.first++;
+      if(extra.comparison==='expired')q.expired++;
+      if(extra.historyIssue)q.issues[extra.historyIssue]=(q.issues[extra.historyIssue]??0)+1;
+    }
     const c=this.counts;
     c.samples++;this.mints.add(s.mint);
     c[measured?'actualDistribution':'upperBound']++;
@@ -102,7 +119,8 @@ export class Lab {
     if(proven)c.provenSignals++;
     const eligible=!s.contextRiskBlock&&!s.migrated&&s.ageMs>=minute&&s.sameCreationBlock===false;
     if(eligible){c.eligibleAge++;if(s.risk.top10Share>.35)c.above35++;}
-    return this.arms.map(a=>{
+    const hits=[];
+    const decisions=this.arms.map(a=>{
       const e=a.engine;
       if(eligible&&s.realSol>=e.c.minLiquiditySol){
         a.liquid++;
@@ -110,16 +128,28 @@ export class Lab {
       }
       const held=e.positions.has(s.mint);
       const result=e.onSnapshot(s);
-      a.paths.observe(s,held?{}:result);
-      return {name:a.name,...result};
+      const detail=!held&&result.action==='skip'?explainSkip(s,result,e.c,measured,extra?.historyIssue):null;
+      if(detail){
+        a.groups[detail.group]++;
+        for(const key of [...detail.unknown,...detail.observed])a.causes[key]=(a.causes[key]??0)+1;
+      }
+      const hit=a.paths.observe(s,held?{}:result,detail);
+      if(hit)hits.push({name:a.name,...hit});
+      return {name:a.name,...result,...(detail?{detail}:{}),...(hit?{hit}:{})};
     });
+    if(hits.length){
+      this.firstHit??=hits;
+      this.highlights.push(hits);
+      if(this.highlights.length>5)this.highlights.shift();
+    }
+    return decisions;
   }
   report(){
-    return {startedAt:this.startedAt,...this.counts,uniqueMints:this.mints.size,walletPairs:this.wallets.pairs,
+    return {startedAt:this.startedAt,quality:structuredClone(this.quality),highlights:[...this.highlights],...this.counts,uniqueMints:this.mints.size,walletPairs:this.wallets.pairs,
       arms:this.arms.map(a=>{
         const e=a.engine,full=e.closed.filter(t=>!t.partial).length;
         return {name:a.name,...e.report(),buys:full+e.positions.size,fullSales:full,partialSales:e.closed.length-full,
-          liquid:a.liquid,both:a.both,missed:a.paths.report(),dailyHalt:e.dailyHalt};
+          groups:{...a.groups},causes:{...a.causes},liquid:a.liquid,both:a.both,missed:a.paths.report(),dailyHalt:e.dailyHalt};
       })};
   }
 }

@@ -6,8 +6,9 @@ import {Engine} from './engine.mjs';
 import {observeCandidate,solUsd} from './live-data.mjs';
 import {pubkey,decode58,RpcReader} from './forensics.mjs';
 import {collectContext,ContextBook} from './context.mjs';
+import {RpcStats} from './quality.mjs';
 import {Lab} from './lab.mjs';
-import {formatLab,formatPaperReport,formatPaperTrade} from './report-tr.mjs';
+import {formatQuality,formatHit,formatLab,formatPaperReport,formatPaperTrade} from './report-tr.mjs';
 const cap=160*1024*1024,period=7*86400000;
 export const pilotConfig=referenceSolUsd=>({startingUsd:1000,referenceSolUsd,maxOpen:2,maxQuoteAgeMs:30000});
 export function restoreJournal(rows,{historical=false}={}){
@@ -25,10 +26,10 @@ export function restoreJournal(rows,{historical=false}={}){
       r.marker?.ts!==r.snapshot.ts)throw Error('Invalid paper journal record');
     const s={...r.snapshot};
     if(!Number.isFinite(s.ts)||s.ts<engine.lastTs||s.ts<=(engine.seenTs.get(s.mint)??0))throw Error('Invalid journal order');
-    if(r.research?.version===17||historical){
+    if([17,18].includes(r.research?.version)||historical){
       lab??=new Lab(historical?header.referenceSolUsd:s.solUsd,historical?header.startedAt:s.ts);
       lab.observe(s,r.research,context.at(s.mint,s.ts,s.source).riskBlock===true);
-    }else if(lab)throw Error('Missing V1.7 data after upgrade');
+    }else if(lab)throw Error('Missing V1.8 data after upgrade');
     s.contextRiskBlock=context.at(s.mint,s.ts,s.source).riskBlock===true||(!engine.positions.has(s.mint)&&s.ageMs>600000);
     engine.onSnapshot(s);candidates.set(s.mint,r.candidate);markers.set(s.mint,r.marker);snapshots++;
   }
@@ -43,26 +44,45 @@ async function notify(message){
 }
 function validSig(s){try{return typeof s==='string'&&s.length<=88&&decode58(s).length===64;}catch{return false;}}
 export class CandidateQueue{
-  constructor(capacity=3){this.capacity=capacity;this.later=new Map();this.pending=new Map();this.seen=new Set();}
+  constructor(capacity=3){this.turn=0;this.priority=new Map();this.capacity=capacity;this.later=new Map();this.pending=new Map();this.seen=new Set();}
   offer(e,now){
     if(e?.txType!=='create'||!pubkey(e.mint)||!validSig(e.signature)||this.seen.has(e.mint))return false;
     this.seen.add(e.mint);if(this.seen.size>10000)this.seen.delete(this.seen.values().next().value);
     if(this.pending.size>=this.capacity)return false;
     this.pending.set(e.mint,{mint:e.mint,signature:e.signature,receivedAt:now});return true;
   }
+  // Short rotations reserve time for fresh price comparisons, discovery
+  // and delayed reviews. Open positions keep their outer planTick priority.
   next(now){
-    for(const [m,c] of this.later){
-      if(now-c.receivedAt>600000){this.later.delete(m);continue;}
-      if(c.due<=now){this.later.delete(m);return c;}
+    const rotation=[this.priority,this.pending,this.priority,this.later];
+    for(let i=0;i<4;i++){
+      const queue=rotation[this.turn++%4];
+      for(const [m,c] of queue){
+        if(now-c.receivedAt>600000){queue.delete(m);continue;}
+        if(!c.createdAt&&now-c.receivedAt<45000||c.due>now)continue;
+        queue.delete(m);
+        return c;
+      }
     }
-    for(const [m,c] of this.pending){if(now-c.receivedAt>600000){this.pending.delete(m);continue;}if(now-c.receivedAt<45000&&!c.createdAt||c.due>now)continue;this.pending.delete(m);return c;}return null;}
+    return null;
+  }
   requeue(c,now){
     if(now-c.receivedAt>600000)return;
-    if(c.followUp&&c.due>now){
+    if(c.priority){
+      if(this.priority.size<Math.min(4,this.capacity)){
+        this.priority.set(c.mint,c);
+        return;
+      }
+    }else if(c.followUp&&c.due>now){
       if(this.later.size<40)this.later.set(c.mint,c);
       return;
     }
-    if(this.pending.size>=this.capacity){if(!c.createdAt)return;const k=[...this.pending.keys()].at(-1);this.pending.delete(k);}this.pending.set(c.mint,c);}
+    if(this.pending.size>=this.capacity){
+      if(!c.createdAt)return;
+      this.pending.delete([...this.pending.keys()].at(-1));
+    }
+    this.pending.set(c.mint,c);
+  }
 }
 // Return after the first comparison for dormant tokens, then take a later
 // sample to measure missed moves without keeping the entire queue occupied.
@@ -71,9 +91,9 @@ export function revisit(c,s,now){
   if(s.migrated||s.ageMs>=600000)return null;
   if(rounds>=2&&s.realSol<1){
     if(c.followUp)return null;
-    return {...c,rounds,followUp:true,due:now+300000};
+    return {...c,rounds,priority:false,followUp:true,due:now+300000};
   }
-  return {...c,rounds,due:now+12000};
+  return {...c,rounds,priority:s.realSol>=1,followUp:false,due:now+1500};
 }
 export function planTick(open,pending,turn,index,now){
   const chooseOpen=()=>open.length?open[index%open.length]:null;
@@ -91,17 +111,30 @@ async function run(){
   if(process.argv.includes('--check')){
     console.log(JSON.stringify({mode:'LIVE PAPER ONLY',journalExists:existsSync(path),telegramConfigured:!!(process.env.TELEGRAM_BOT_TOKEN&&process.env.TELEGRAM_CHAT_ID),paidApis:false}));return;
   }
-  if(process.argv.includes('--compare')||process.argv.includes('--validate')){
+  const status=process.argv.includes('--status');
+  if(status||process.argv.includes('--compare')||process.argv.includes('--validate')){
     if(statSync(path).size>cap)throw Error('Journal exceeds limit');
     const raw=readFileSync(path,'utf8');
     const end=raw.lastIndexOf('\n');
     if(end<0||process.argv.includes('--validate')&&end!==raw.length-1)throw Error('Incomplete journal');
     const rows=raw.slice(0,end).split('\n').map(JSON.parse);
     const state=restoreJournal(rows,{historical:process.argv.includes('--compare')});
-    console.log('V1.7 • Kayıt sayısı',state.snapshots,'• İlk oturum',new Date(state.header.startedAt).toISOString());
+    console.log('V1.8 • Kayıt sayısı',state.snapshots,'• İlk oturum',new Date(state.header.startedAt).toISOString());
     if(process.argv.includes('--compare')&&state.lab){
       console.log('Geçmiş kayıtların sanal tekrarı');
       console.log(formatLab(state.lab.report()));
+    }
+    if(status){
+      const lab=state.lab?.report();
+      console.log(formatLab(lab));
+      console.log(formatQuality(lab));
+      for(const hits of lab?.highlights??[]){
+        if(hits!==state.lab.firstHit)console.log(formatHit(hits));
+      }
+      if(state.lab?.firstHit){
+        console.log('Karşılaştırmanın ilk 2x gözlemi');
+        console.log(formatHit(state.lab.firstHit));
+      }
     }
     return;
   }
@@ -122,6 +155,7 @@ async function run(){
   }
   const {engine,context,candidates,markers,header}=state;
   let lab=state.lab,openIndex=0,backoff=0,censusAfter=0;
+  const rpc=new RpcStats(),skipReasons={};
   const active=()=>new Set([...engine.positions.keys(),...(lab?.open()??[])]);
   const q=new CandidateQueue(6),lastContext=new Map();let stopped=false,busy=false,socket,reconnect,interval,health,events=0,skips=0,snapshots=state.snapshots,contexts=state.contexts,lastPriceAt=price?Date.now():0,turn=0,networkErrors=0,contextBusy=false;
   function append(r){
@@ -130,9 +164,9 @@ async function run(){
     appendFileSync(path,line,{mode:0o600});
   }
   function report(){
-    const now=Date.now(),fullSales=engine.closed.filter(t=>!t.partial).length;return {...engine.report(),comparison:lab?.report(),mode:'LIVE PAPER pilot — actual trades disabled',startedAt:new Date(header.startedAt).toISOString(),
+    const now=Date.now(),fullSales=engine.closed.filter(t=>!t.partial).length;return {...engine.report(),comparison:lab?.report(),rpc:rpc.report(),skipReasons:{...skipReasons},mode:'LIVE PAPER pilot — actual trades disabled',startedAt:new Date(header.startedAt).toISOString(),
       startingUsd:engine.c.startingUsd,buyCount:fullSales+engine.positions.size,fullSales,partialSales:engine.closed.length-fullSales,
-      elapsedHours:(now-header.startedAt)/3600000,windowEnded:now-header.startedAt>=period,acceptedCreations:events,queued:q.pending.size+q.later.size,
+      elapsedHours:(now-header.startedAt)/3600000,windowEnded:now-header.startedAt>=period,acceptedCreations:events,queued:q.pending.size+q.later.size+q.priority.size,
       verifiedSnapshots:snapshots,contextReports:contexts,skips,networkErrors,websocketConnected:socket?.readyState===WebSocket.OPEN};
   }
   function markMissing(mint,ts){
@@ -140,10 +174,13 @@ async function run(){
     append({type:'unpriced',mint,ts});
     engine.markUnavailable(mint,ts);lab?.missing(mint,ts);
   }
-  const message=(r,kind)=>'İlk pilot hesabı\n'+formatPaperReport(r,kind)+'\n\n'+formatLab(r.comparison);
+  async function sendReport(r,kind){
+    await notify('İlk pilot hesabı\n'+formatPaperReport(r,kind)+'\n\n'+formatLab(r.comparison));
+    if(kind!=='stopped')await notify(formatQuality(r.comparison,r.rpc,r.skipReasons));
+  }
   function stop(){
     if(stopped)return;stopped=true;clearTimeout(reconnect);clearInterval(interval);clearInterval(health);
-    socket?.close();const r=report();console.log(JSON.stringify(r));void notify(message(r,'stopped')).finally(()=>process.exit(0));
+    socket?.close();const r=report();console.log(JSON.stringify(r));void sendReport(r,'stopped').finally(()=>process.exit(0));
     setTimeout(()=>process.exit(0),9000).unref();
   }
   function finishWindow(){
@@ -151,7 +188,7 @@ async function run(){
     if(!state.ended)expire();
     stopped=true;clearTimeout(reconnect);clearInterval(interval);clearInterval(health);socket?.close();
     const r=report();console.log(JSON.stringify(r));
-    if(!state.ended){append({type:'window-end',ts:Date.now()});state.ended=true;void notify(message(r,'finished'));}
+    if(!state.ended){append({type:'window-end',ts:Date.now()});state.ended=true;void sendReport(r,'finished');}
     // Remain idle instead of triggering Docker's unless-stopped restart loop.
     process.removeListener('SIGTERM',stop);process.removeListener('SIGINT',stop);
     process.once('SIGTERM',()=>process.exit(0));process.once('SIGINT',()=>process.exit(0));
@@ -194,17 +231,18 @@ async function run(){
       openIndex=pick.index;
       const c=pick.candidate??candidates.get(pick.mint);
       if(!c)return;
-      const reader=new RpcReader({maxCalls:22,delayMs:350});
+      const reader=new RpcReader({maxCalls:36,delayMs:350,stats:rpc});
       const census=Date.now()>=censusAfter;
       const live=await observeCandidate(c,price,markers.get(c.mint),{reader,limit:16,census});
       if(live.research?.censusUnavailable)censusAfter=Date.now()+600000;
       if(stopped)return;
       if(Date.now()-header.startedAt>=period){finishWindow();return;}
-      if(Date.now()-lastPriceAt>120000)return;
       networkErrors+=reader.errors;
       if(reader.stopped)backoff=Date.now()+60000;
+      if(Date.now()-lastPriceAt>120000)return;
       if(live.candidate)candidates.set(c.mint,live.candidate);
       if(live.status!=='snapshot'){
+        skipReasons[live.status]=(skipReasons[live.status]??0)+1;
         skips++;console.log(JSON.stringify({type:'paper-observation-skip',mint:c.mint,reason:live.status}));if(active().has(c.mint))markMissing(c.mint,Date.now());
         else if((c.failures??0)<2)q.requeue({...(live.candidate??c),failures:(c.failures??0)+1},Date.now());
         return;
@@ -216,8 +254,10 @@ async function run(){
       append({type:'snapshot',snapshot:s,candidate:live.candidate,marker:live.marker,research:live.research});
       lab??=new Lab(s.solUsd,s.ts);
       const decisions=lab.observe(s,live.research,blocked);
+      const hits=decisions.filter(d=>d.hit).map(d=>({name:d.name,...d.hit}));
+      if(hits.length)void notify(formatHit(hits));
       const trades=decisions.filter(d=>['buy','sell','partial'].includes(d.action));
-      if(trades.length)void notify(trades.map(d=>'V1.7 '+d.name+'\n'+formatPaperTrade(s.mint,d)).join('\n\n'));
+      if(trades.length)void notify(trades.map(d=>'V1.8 '+d.name+'\n'+formatPaperTrade(s.mint,d)).join('\n\n'));
       console.log(JSON.stringify({type:'paper-comparison',mint:s.mint,ts:s.ts,decisions}));
       markers.set(s.mint,live.marker);snapshots++;
       const result=engine.onSnapshot(s);console.log(JSON.stringify({type:'paper-decision',mint:s.mint,ts:s.ts,...result,activityComplete:live.activityComplete}));
@@ -241,10 +281,10 @@ async function run(){
     }
   }
   if(!state.ended&&Date.now()-header.startedAt<period)expire();
-  console.log('GEM Hunter V1.7 | SANAL TEST');console.log(JSON.stringify(report()));
+  console.log('GEM Hunter V1.8 | SANAL TEST');console.log(JSON.stringify(report()));
   if(Date.now()-header.startedAt>=period||state.ended){finishWindow();return;}
   process.once('SIGTERM',stop);process.once('SIGINT',stop);
   connect();interval=setInterval(()=>void tick(),12000);
-  health=setInterval(()=>{const r=report();console.log(JSON.stringify(r));void notify(message(r));},3600000);
+  health=setInterval(()=>{const r=report();console.log(JSON.stringify(r));void sendReport(r);},3600000);
 }
 if(process.argv[1]&&import.meta.url===new URL('file://'+process.argv[1]).href)await run();
