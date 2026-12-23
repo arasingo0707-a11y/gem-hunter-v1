@@ -1,18 +1,20 @@
 {
   "name": "gem-hunter-v1",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "build": "node --check src/engine.mjs && node --check src/feed.mjs && node --check src/replay.mjs && node --check src/wallets.mjs && node --check src/context.mjs && node --check src/context-cli.mjs && node --check src/risk-context.mjs && node --check src/forensics.mjs && node --check src/forensics-cli.mjs",
+    "build": "node --check src/engine.mjs && node --check src/feed.mjs && node --check src/replay.mjs && node --check src/wallets.mjs && node --check src/context.mjs && node --check src/context-cli.mjs && node --check src/risk-context.mjs && node --check src/forensics.mjs && node --check src/forensics-cli.mjs && node --check src/live-data.mjs && node --check src/paper-live.mjs && node --check src/launcher.mjs && node --check src/telegram-check.mjs",
     "test": "node --test",
-    "start": "node --env-file-if-exists=.env src/feed.mjs",
+    "start": "node --env-file-if-exists=.env src/launcher.mjs",
     "replay": "node src/replay.mjs",
     "demo": "node src/replay.mjs fixtures/demo.jsonl",
     "context": "node --env-file-if-exists=.env src/context-cli.mjs",
-    "forensics": "node --env-file-if-exists=.env src/forensics-cli.mjs"
+    "forensics": "node --env-file-if-exists=.env src/forensics-cli.mjs",
+    "paper:live": "node --env-file-if-exists=.env src/paper-live.mjs",
+    "telegram:check": "node --env-file-if-exists=.env src/telegram-check.mjs"
   }
 }

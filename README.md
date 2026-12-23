@@ -1,8 +1,9 @@
-# GEM Hunter V1.5 — araştırma / paper trading
+# GEM Hunter V1.6 — araştırma / paper trading
 
-**Gerçek işlem göndermez, cüzdan veya özel anahtar istemez.** Bu sürüm iki bağımsız moddan oluşur:
+**Gerçek işlem göndermez, cüzdan veya özel anahtar istemez.** Bu sürüm üç bağımsız moddan oluşur:
 
 - **Ücretsiz canlı keşif:** PumpPortal üzerinden yeni token ve migration bildirimlerini kaydeder. Saatlik Telegram durum raporu (isteğe bağlı). Alım/satım verilerine abone olmaz; gerçek veya sanal işlem açmaz.
+- **Canlı paper pilot (V1.6):** ücretsiz keşif akışından sınırlı token örnekleri, public Solana RPC ve sanal hesap. Varsayılan kapalı. Gerçek emir yok.
 - **Paper replay:** kronolojik rezerv, risk ve maliyet snapshot'larını kullanarak $1000 başlangıç sanal sermayesiyle karşı-olgusal fill tahmini yapar. Bir demo veri dosyası dahildir; demo gerçek piyasa verisi değildir.
 
 ## Hemen ücretsiz test
@@ -116,3 +117,28 @@ https://solana.com/docs/rpc/http/getaccountinfo
 https://solana.com/docs/references/clusters
 
 Testler şema uyumlu sentetik JSON-RPC işlem fixture'larıyla gerçekleştirilir; canlı VPS bağlantısı ve gerçek piyasa paper testi ayrıca doğrulanacaktır.
+
+## V1.6 — Canlı piyasa ile sanal pilot ve kolay kurulum
+
+**Sıfır gerçek sermaye, özel anahtar yok, gerçek işlem yok.** VPS maliyeti, kullanıcı seçerse ayrıca. Pilot, canlı veri entegrasyonu araştırmasıdır; başarılı işlem/kârlılık kanıtı değildir.
+
+### İlk kurulum (Docker yüklü kendi VPS'iniz)
+
+1. GitHub deposunu kendi sunucunuza klonlayın. Yeni hesap veya ödeme yapmadan önce aylık fiyat ve vergi kontrolü.
+2. Proje klasöründe sh setup-paper.sh komutu .env dosyasını oluşturur/günceller, PAPER_TRADING=true ve PAPER_LIVE=true yapar, ücretli X/Bubblemaps'ı kapatır, Docker Compose başlatır. Önceden girilen Telegram ayarlarını korur. No real trade.
+3. docker compose logs -f --tail 50 ile durum; docker compose ps ile süreç. docker compose down durdurur; named volume kayıtları kalır. --volumes kullanmayın.
+4. Telegram'da resmi @BotFather üzerinden /newbot; bot tokenını yalnız sunucunuzdaki .env dosyasına yazın (asla sohbete/GitHub'a değil). Kendi botunuza /start gönderin. Docker'a env yeniden yükleme için docker compose up -d --force-recreate; ardından docker compose exec gem-hunter npm run telegram:check -- --find-chat ile özel sohbet ID listesini bulun. TELEGRAM_CHAT_ID değerini kendi sohbet ID'niz olarak .env'e yazın, yeniden oluşturun ve docker compose exec gem-hunter npm run telegram:check ile test mesajını gönderin. Telegram yapılandırması tamamlanana kadar stdout logları çalışır.
+5. Tek sunucu/tek pilot instance. Journal kilidi beklenmeyen kill/crash durumunda kalabilir; aktif süreç olmadığı kesinleşmeden lock dosyasını silmeyin. Journal dosyalarını silmeyin; tekrar başlatıldığında aynı session yeniden oluşturulur.
+
+Node.js güncel 22.x ile VPS dışında: npm run paper:live -- --check ayar kontrolü; npm run paper:live açık bir test başlatır. Çalıştırmak için ücretli RPC, X veya PumpPortal işlem anahtarı gerekmez.
+
+### Pilotun kapsamı
+
+- Yeni token akışı ücretsiz PumpPortal subscribeNewToken. En çok üç bekleyen candidate ve iki açık sanal pozisyon; yaklaşık 20 saniyelik sıralı örneklem, yaratılış işlemine finalized olabilmesi için en az 45 saniye, en çok 10 dakika yeni giriş penceresi. Akışın tamamı değil.
+- Pump create/create_v2 işlemi exact mint + program + signer ile doğrulanır. Curve, mint, curve token vault aynı getMultipleAccounts çağrısında okunur; hesap sahibi ve state doğrulanır. Yalnız SOL quote bonding curve. SPL Token ve Token-2022 yalnız metadata pointer/metadata + immutable owner gibi açıkça izin verilen uzantılar; transfer fee/hook/unknown extension yok.
+- Top holders kamu RPC metodu kapalı olduğundan toplam arz eksi doğrulanmış curve vault bakiyesinin toplam arza oranı kullanılır. Bu, curve dışı arzın tamamının tek cüzdanda olabileceği varsayımıyla top-10 için **muhafazakâr üst sınır**, gerçek holder/cluster analizi değildir. Finalized block time en fazla 30sn eski olmalı (pilot engine). Gecikme ve volatilite buffer, %7 maksimum. Coinbase SOL/USD indicative spot ile başlangıç 1000 USD SOL karşılığı; fiyat güncellenemezse yeni işlem yok.
+- Yakın 8 curve signature içinden 60sn trade örneği; program ve mint, signer, base token ve SOL hareketi uyumlu tek buy/sell instruction. Eksik, parse edilemeyen, yeni oluşturulan ve pre-balance bulunmayan veya kırpılmış örnekte sinyal bilinmiyor, giriş yok. Başarılı cüzdan skorları için gerçek ücret dahil tarihsel kapanmış veri henüz otomatik toplanmaz; provenWallets=0. Creator dump ve MEV risk alanları sınırlı örnekleme dayalı proxy, gerçek ortak sahiplik veya MEV koruması değil. Birden fazla işlem veya hesap değişimi blok zamanı arasında kaçabilir.
+- Ücret varsayımları: curve %1.25, ek sağlayıcı stres varsayımı %0.5, network/priority/tip/account SOL tahminleri (gerçek sağlayıcı tahsilatı yoktur). Erken/oluşturulduğu blokta işlem alınmaz.
+- Açık pozisyonlarda ücretsiz DEX Screener bağlamı gelecekteki snapshot için ayrı zaman damgasıyla toplanabilir. Veri yoksa uydurulmaz. Ücretli X/Bubblemaps ve tam wallet geçmişi henüz canlı pilotta otomatik bağlanmaz; V1.5 forensic taraması ayrı araştırma komutudur. Migration sonrası PumpSwap fill modeli henüz yok; göçmüş/fiyatlanamayan pozisyon satılmış sayılmaz. Pozisyonun fiyatı alınamazsa unpriced işaretlenir.
+- Kayıt: paper-live.jsonl (özel Docker volume). Header başlangıç kuru ve zamanı; her snapshot, sonuçların yeniden üretilebilmesi için append-only kaydedilir. Restart kaldığı yerden replay; 40MB journal sınırında durur, üzerine yazmaz. 7 gün sonunda yeni gözlem durur, açık pozisyonlar otomatik kârlı satış sayılmaz. Yedi gün takvim süresi tek başına yeterli veri demek değildir: doğrulanmış snapshot sayısı, retler, kapsama, masraf ve unpriced pozisyonları değerlendirin. Sınırlı/boş örneklem başarısız veya yetersiz deneydir.
+- Doğrulama: test ortamında ücretsiz create WebSocket olayı ve Coinbase spot yanıtı alındı; kısa smoke testte yeni tokenlar görüldü ama geçerli snapshot/kapanış elde edilmedi. Uçtan uca canlı veri ve VPS ağ performansı ayrıca gözlenmelidir. 7 günlük test henüz başlatılmadı.

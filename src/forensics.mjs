@@ -173,7 +173,7 @@ export class RpcReader{
   }
   async call(method,params){
     if(this.stopped||this.calls>=this.maxCalls||Date.now()-this.started>45000||this.errors>=3)return null;
-    if(!['getAccountInfo','getSignaturesForAddress','getTransaction'].includes(method))throw Error('Unapproved RPC method');
+    if(!['getAccountInfo','getSignaturesForAddress','getTransaction','getMultipleAccounts','getBlockTime'].includes(method))throw Error('Unapproved RPC method');
     if(this.delayMs>0)await sleep(Math.max(0,this.delayMs-(Date.now()-this.last)));
     this.last=Date.now();const id=++this.calls;
     try{

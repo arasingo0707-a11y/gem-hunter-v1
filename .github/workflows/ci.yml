@@ -16,3 +16,5 @@ jobs:
       - run: npm test
       - run: npm run demo
       - run: node src/feed.mjs --check
+      - run: node src/paper-live.mjs --check
+      - run: sh -n setup-paper.sh

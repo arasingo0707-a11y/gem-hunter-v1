@@ -5,4 +5,4 @@ COPY src ./src
 COPY fixtures ./fixtures
 RUN mkdir /app/data && chown -R node:node /app
 USER node
-CMD ["npm","start"]
+CMD ["node","src/launcher.mjs"]

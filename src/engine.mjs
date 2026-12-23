@@ -170,6 +170,10 @@ export class Engine {
     this.metrics(s.ts);
     return {action:'buy',costSol:q.cost,slippage:q.required,scenarioNet:target.proceeds/q.cost-1};
   }
+  markUnavailable(mint,ts) {
+    const p=this.positions.get(mint);if(!p||!pos(ts)||ts<this.lastTs)return false;
+    p.mark=0;p.unpriced=true;this.lastTs=ts;this.metrics(ts);return true;
+  }
   report() {
     const net= sum(this.closed.map(t=>t.pnl)), eq=this.equity();
     return {mode:'PAPER counterfactual',events:this.events,startingSol:this.startSol,cashSol:this.cash,
