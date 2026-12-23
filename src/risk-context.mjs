@@ -99,4 +99,4 @@ export async function collectBubble(mint,{fetcher=fetch,request=false,enabled=fa
     return bubbleSummary(JSON.parse(raw),clock());
   }catch{return {status:'unavailable'};}
 }
-export const severeRisk=flags=>Array.isArray(flags)&&flags.some(f=>['BOTH_POOL_RESERVES_DROP','LARGE_CONNECTED_CLUSTER','HIGH_ADJUSTED_CONCENTRATION','HIGH_LINKED_CLUSTER_SHARE'].includes(f));
+export const severeRisk=flags=>Array.isArray(flags)&&flags.some(f=>['BOTH_POOL_RESERVES_DROP','LARGE_CONNECTED_CLUSTER','HIGH_ADJUSTED_CONCENTRATION','HIGH_LINKED_CLUSTER_SHARE','LARGE_VERIFIED_WITHDRAWAL','FUNDED_WALLETS_SELL_NEAR_TIME'].includes(f));

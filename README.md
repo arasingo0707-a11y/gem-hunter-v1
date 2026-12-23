@@ -1,4 +1,4 @@
-# GEM Hunter V1.4 — araştırma / paper trading
+# GEM Hunter V1.5 — araştırma / paper trading
 
 **Gerçek işlem göndermez, cüzdan veya özel anahtar istemez.** Bu sürüm iki bağımsız moddan oluşur:
 
@@ -90,4 +90,29 @@ Canlı cüzdan/quote adaptörleri ve **otomatik olarak alınan tokenların canl�
 - Bubblemaps resmi Data API: GET /v0/tokens/map/solana/{mint}. 80 holder varsayılan map; küme arz payı, en büyük küme ve holder sayısı, düzeltilmiş top-10 payı, 10 günden genç cüzdan payı, 10 büyük bağlı kümenin payı. Bilinen CEX/DEX/contract adresleri sağlayıcının varsayılan kümelendirmesinde hariç tutulur; kalan linkler tek kontrol veya manipülasyon ispatı değildir. bundles alanı gerçek launch-time aynı işlem demeti kanıtı değildir.
 - Varsayımsal yeni giriş veto eşikleri: en büyük bağlı küme %15, kümelendirilmiş top 10 %35, bağlı ilk 10 küme %30; %25 fresh wallet payı uyarı (tek başına veto değil). Ciddi aynı-havuz iki rezerv düşüşü de veto. Yalnız taze bağlamla offline paper alımı engellenir. Açık pozisyonda uyarı kaydedilir, satış uydurulmaz; alış/satış motorunun mevcut çıkış kuralları ve geçerli quote gerekliliği değişmez. Eksik/eskimiş cluster verisi bilinmiyor olarak kalır, güvenli anlamına gelmez.
 - B2B Data API 25 kredi temel map çağrısı (23 Aralık 2026 dokümanı); ücretli sorgu otomatik çalışmaz, key de tek başına yeterli değil. Manuel: hesabın API kredilerini kullanmayı onayladıysanız .env içinde BUBBLE_API_ENABLED=true ve BUBBLE_API_KEY ayarlayın. npm run context -- SOLANA_MINT --bubble --save. Bir çağrı, temel 80 limit, node metadata, refresh, history ve retry yok. Bu bir USD harcama limiti değildir. Kaynak: https://docs.bubblemaps.io/data/api/tokens/map ve https://docs.bubblemaps.io/data/api/tokens/metrics .
-- Canlı takip servisi Bubble sorgusu göndermez. Manuel raporlar kayıt dosyasından offline replay içine kronolojik olarak dahil edilebilir. Canlı LP instruction/authority doğrulaması, creator bazlı ortak fonlama ve koordineli satış analizi henüz yok. Bubble API ve DEX uçlarının gerçek VPS üzerinde canlı yanıt testi henüz yapılmadı.
+- Canlı takip servisi Bubble sorgusu göndermez. Manuel raporlar kayıt dosyasından offline replay içine kronolojik olarak dahil edilebilir. V1.5 zincir inceleme modülü aşağıda; tüm zincir/pool tiplerini kapsamaz. Bubble API ve DEX uçlarının gerçek VPS üzerinde canlı yanıt testi henüz yapılmadı.
+
+## V1.5 — Zincir işlem incelemesi (ücretsiz kamu RPC)
+
+Okuma dışında işlem yapmaz; özel anahtar, API anahtarı veya ödeme yok. Solana mainnet public RPC kullanır, rate-limit veya bağlantı reddinde retry yok. Gerçek işlem gönderen hiçbir metot yoktur.
+
+- Pump bonding curve ve PumpSwap sell/sell_v2: resmî program ID, instruction discriminator ve account index eşleştirmesi; başarılı finalized işlem, exact base mint, signer, kullanıcı token hesabı net azalışı ve curve/pool base vault net artışı. Aynı işlemde aynı wallet/mint tekrar sayılmaz. CPI içi tanınan işlemler de taranır. Yalnız token transferi satış değildir. Programla uyumlu fakat eksik pre/post token balance olan işlemler bilinmiyor kabul edilir.
+- PumpSwap withdraw: pool hesabının owner ve discriminator doğrulanması, base/quote/lp mint ve iki vault adresi eşleşmesi, başarılı withdraw instruction, pozitif LP giriş miktarı, kullanıcı LP ve her iki vault net azalması. Birden çok instruction bulunan işlemde net bakiye değişimi işlem seviyesindedir (tek instruction'a kesin miktar atfedilmez). Gösterilen ham miktarlar token minor units. İki rezerv de en az %20 azaldığında büyük doğrulanmış withdraw uyarısı. Bu bir rug-pull hükmü değildir. Pump migrate/migrate_v2 ayrı tanınır; LP withdraw ile karıştırılmaz.
+- Ortak fonlama: en az 0.01 SOL tutarlı doğrudan, top-level, signer System Program transferleri; son 24 saat örnekleminde aynı gönderen iki veya daha çok cüzdanı fonlamışsa rapor. İlk fonlama, tüm fonlama yolları veya gerçek kimlik iddiası yoktur. Kullanıcı isterse bilinen servis/borsa adreslerini FORENSICS_EXCLUDED_FUNDERS ile hariç tutar.
+- Satış kümesi: son 15 dakikada 60 saniyelik pencere içinde en az 3 farklı gerçek sell instruction sahibi uyarı; aynı örneklemde ortak doğrudan fonlayıcısı bulunan en az 2 satıcının yakın zamanda satış yapması ayrıca risk işareti. Ortak fonlayıcı borsa veya hizmet olabilir; bağlantı ve eşzamanlılık niyet/ortak kontrol kanıtı değildir.
+- Creator: doğrulanmış PumpSwap pool hesabındaki coin_creator ya da exact mint sell instruction ile bağlantısı kurulmuş Pump bonding curve hesabındaki creator alanı. Güncel kayıtlı coin creator orijinal deployer/içeriden işlemci olmak zorunda değildir. Seçilen creator cüzdanı ve yakın satış yapan cüzdanların örnek transferleri karşılaştırılır. Doğrudan creator fonlaması ve ortak gönderen işaretlenir.
+- Sınırlı örneklem: en çok 12 yakın piyasa işlemi, toplam 4 seçilmiş cüzdan, her biri en çok 4 yakın işlem imzası; 36 RPC çağrısı, 350 ms aralık; 45 saniye bütçe üstü yeni çağrı yok (devam eden çağrı en çok 8 saniye). 429/403 ve tekrar eden hatalarda durur. Hızlı memecoin trafiğinin tamamını kapsamaz. Raporda alınan/eksik işlem ve örneklem sayıları yer alır. Yokluk, güvenlik kanıtı değildir. Mevcut pool adresi verilmezse LP withdraw doğrulanmaz; başka DEX programları desteklenmez.
+- Çalıştırmak için kendi token/havuz/cüzdan adreslerinizle:
+  npm run forensics -- SOLANA_MINT --pool PUMPSWAP_POOL --wallet OPTIONAL_WALLET --save
+  --pool ve --wallet isteğe bağlıdır; seçilen wallet sayısı en fazla 4. --save raporu data/forensics-*.jsonl içine yazar. Docker: docker compose exec gem-hunter npm run forensics -- SOLANA_MINT --pool PUMPSWAP_POOL --save
+- Ücretsiz otomatik izleme için .env dosyasında FORENSICS_AUTO=true, FORENSICS_WATCH_MINT=seçilmiş tek mint (aynı zamanda CONTEXT_WATCH_MINTS içinde olmalı). 5 dakikada bir o tokenın sınırlı RPC örneği, bulunan başlıca havuzun on-chain doğrulaması; Telegram'da yeni risk bayrakları. Default kapalı. X/Bubblemaps API çağrısı veya ücretli RPC yoktur.
+- Replay: kronolojik type=forensics satırları source ve mint ile aynı veri setine eklenir. Son 5 dakikada büyük doğrulanmış LP withdraw veya ortak fonlanmış yakın-zamanlı satış paterni yeni paper girişini engeller; açık pozisyonlar değerlendirme uyarısı alır, geçerli quote olmadan satılmaz. Raporun kaynağının gerçek on-chain kaydı olduğu offline replay tarafından kanıtlanmaz.
+
+Resmî referanslar:
+https://github.com/pump-fun/pump-public-docs/tree/main/idl (pump.json blob 62c20458667fe0f1e86bebb683ecb39984dd60b0, pump_amm.json blob d907b16a91f035aeb3c3182bfa0972a91bf23a86)
+https://solana.com/docs/rpc/http/gettransaction
+https://solana.com/docs/rpc/http/getsignaturesforaddress
+https://solana.com/docs/rpc/http/getaccountinfo
+https://solana.com/docs/references/clusters
+
+Testler şema uyumlu sentetik JSON-RPC işlem fixture'larıyla gerçekleştirilir; canlı VPS bağlantısı ve gerçek piyasa paper testi ayrıca doğrulanacaktır.

@@ -1,17 +1,18 @@
 {
   "name": "gem-hunter-v1",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "build": "node --check src/engine.mjs && node --check src/feed.mjs && node --check src/replay.mjs && node --check src/wallets.mjs && node --check src/context.mjs && node --check src/context-cli.mjs && node --check src/risk-context.mjs",
+    "build": "node --check src/engine.mjs && node --check src/feed.mjs && node --check src/replay.mjs && node --check src/wallets.mjs && node --check src/context.mjs && node --check src/context-cli.mjs && node --check src/risk-context.mjs && node --check src/forensics.mjs && node --check src/forensics-cli.mjs",
     "test": "node --test",
     "start": "node --env-file-if-exists=.env src/feed.mjs",
     "replay": "node src/replay.mjs",
     "demo": "node src/replay.mjs fixtures/demo.jsonl",
-    "context": "node --env-file-if-exists=.env src/context-cli.mjs"
+    "context": "node --env-file-if-exists=.env src/context-cli.mjs",
+    "forensics": "node --env-file-if-exists=.env src/forensics-cli.mjs"
   }
 }

@@ -16,9 +16,9 @@ for await(const line of lines){
   if(!Number.isFinite(s.ts)||s.ts<last)throw Error('Records must be chronological');
   if(s.type==='wallet-sample'){wallets.record(s,s.ts);last=s.ts;continue;}
   if(s.type==='wallet-buy'){wallets.observeEarly(s,s.ts);last=s.ts;continue;}
-  if(s.type==='context'){
+  if(s.type==='context'||s.type==='forensics'){
     if(source&&source!==s.source)throw Error('Do not mix synthetic and observed context');
-    if(!context.add(s))throw Error('Invalid or out-of-order context');
+    if(!(s.type==='forensics'?context.addForensics(s):context.add(s)))throw Error('Invalid or out-of-order context');
     source=s.source;last=s.ts;
     if(engine.positions.has(s.mint)){
       contextReports++;

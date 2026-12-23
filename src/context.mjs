@@ -1,5 +1,6 @@
 // Research signals only: no order endpoints.
 import {LiquidityBook,collectBubble,bubbleFlags,severeRisk} from './risk-context.mjs';
+import {analyzeEvidence} from './forensics.mjs';
 export const WSOL='So11111111111111111111111111111111111111112';
 export const USDC='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const n=x=>typeof x==='number'&&Number.isFinite(x);
@@ -121,7 +122,7 @@ export async function collectContext(mint,{fetcher=fetch,now=Date.now(),requestX
 }
 // Chronological replay may consume context known at the decision time only.
 export class ContextBook{
-  constructor(maxAgeMs=300000){this.maxAgeMs=maxAgeMs;this.items=new Map();this.liquidity=new LiquidityBook();}
+  constructor(maxAgeMs=300000){this.maxAgeMs=maxAgeMs;this.items=new Map();this.forensics=new Map();this.liquidity=new LiquidityBook();}
   add(r){
     if(r?.type!=='context'||typeof r.mint!=='string'||!n(r.ts)||!['synthetic','observed-snapshot'].includes(r.source))return false;
     const previous=this.items.get(r.mint);
@@ -140,11 +141,25 @@ export class ContextBook{
       marketStatus:r.market?.status??'unknown',socialStatus:r.social?.status??'unknown'});
     return true;
   }
+  addForensics(r){
+    if(r?.type!=='forensics'||typeof r.mint!=='string'||!n(r.ts)||!['synthetic','observed-snapshot'].includes(r.source))return false;
+    const old=this.forensics.get(r.mint);
+    if(old&&(old.source!==r.source||r.ts<=old.ts))return false;
+    if(!old&&this.forensics.size>=10000)return false;
+    const list=x=>Array.isArray(x)?x.slice(0,100):[];
+    const funding=[...list(r.sharedFunders).flatMap(g=>list(g?.transfers)),...list(r.creatorFunding)];
+    const e=analyzeEvidence({sales:list(r.sales),funding,withdrawals:list(r.withdrawals),migrations:list(r.migrations),creator:r.creator},r.ts);
+    const flags=r.status==='bounded-sample'?e.flags:['ONCHAIN_SAMPLE_UNKNOWN'];
+    this.forensics.set(r.mint,{ts:r.ts,source:r.source,flags,status:r.status,coverage:r.coverage});return true;
+  }
   at(mint,ts,source){
-    const x=this.items.get(mint);
-    if(!x||x.source!==source||ts<x.ts||ts-x.ts>this.maxAgeMs)return {status:'unknown-or-stale',flags:[]};
-    const flags=x.clusterTs!==null&&ts-x.clusterTs>600000?
-      [...x.flags.filter(f=>!x.clusterFlags.includes(f)),'CLUSTER_DATA_UNKNOWN']:x.flags;
-    return {status:'available',ageMs:ts-x.ts,...x,flags,riskBlock:severeRisk(flags)};
+    const x=this.items.get(mint),f=this.forensics.get(mint);
+    const fresh=r=>r&&r.source===source&&ts>=r.ts&&ts-r.ts<=this.maxAgeMs;
+    if(!fresh(x)&&!fresh(f))return {status:'unknown-or-stale',flags:[]};
+    const flags=fresh(x)?(x.clusterTs!==null&&ts-x.clusterTs>600000?
+      [...x.flags.filter(z=>!x.clusterFlags.includes(z)),'CLUSTER_DATA_UNKNOWN']:x.flags):[];
+    const merged=[...new Set([...flags,...(fresh(f)?f.flags:[])])];
+    return {...(fresh(x)?x:{}),status:'available',ageMs:ts-Math.max(fresh(x)?x.ts:0,fresh(f)?f.ts:0),
+      flags:merged,forensics:fresh(f)?f:null,riskBlock:severeRisk(merged)};
   }
 }

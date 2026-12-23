@@ -2,6 +2,7 @@
 import {appendFileSync, mkdirSync, statSync} from 'node:fs';
 import {join} from 'node:path';
 import {collectContext,validMint,ContextBook} from './context.mjs';
+import {collectForensics,pubkey} from './forensics.mjs';
 const dir=process.env.DATA_DIR||'data';
 mkdirSync(dir,{recursive:true,mode:0o700});
 const limit=Number(process.env.MAX_DAILY_RECORD_MB||25)*1024*1024;
@@ -11,7 +12,25 @@ if(process.env.PAPER_TRADING==='false')throw Error('Live trading is not implemen
 const watchMints=[...new Set((process.env.CONTEXT_WATCH_MINTS||'').split(',').map(x=>x.trim()).filter(Boolean))];
 if(watchMints.length>5||watchMints.some(x=>!validMint(x)))throw Error('CONTEXT_WATCH_MINTS: up to five Solana mint addresses');
 const url='wss://pumpportal.fun/api/data';
-let contextBusy=false;const lastFlags=new Map(),contextBook=new ContextBook();
+let contextBusy=false;const lastFlags=new Map(),contextBook=new ContextBook(),latestPools=new Map();
+const forensicMint=process.env.FORENSICS_AUTO==='true'?process.env.FORENSICS_WATCH_MINT:null;
+if(process.env.FORENSICS_AUTO==='true'&&(!pubkey(forensicMint)||!watchMints.includes(forensicMint)))throw Error('Select one watched mint for FORENSICS_WATCH_MINT');
+const excludedFunders=(process.env.FORENSICS_EXCLUDED_FUNDERS||'').split(',').map(x=>x.trim()).filter(Boolean);
+if(excludedFunders.some(x=>!pubkey(x))||excludedFunders.length>100)throw Error('Invalid excluded funder list');
+let forensicBusy=false,forensicFlags='';
+async function reviewForensics(){
+  if(!forensicMint||forensicBusy||stopped)return;
+  forensicBusy=true;
+  try{
+    const result=await collectForensics(forensicMint,{poolAddress:latestPools.get(forensicMint)??null,excluded:excludedFunders});
+    if(stopped)return;
+    contextBook.addForensics(result);write(result);
+    const flags=result.flags.join(',');console.log(JSON.stringify({type:'forensics-summary',mint:forensicMint,status:result.status,coverage:result.coverage,flags:result.flags}));
+    if(flags&&flags!==forensicFlags)void notify('GEM Hunter — Zincir incelemesi\n'+forensicMint+'\n'+flags+'\nSınırlı veri; kesin manipülasyon kanıtı değil.');
+    forensicFlags=flags;
+  }catch{errors++;console.warn('Forensics review failed');}
+  finally{forensicBusy=false;}
+}
 async function reviewWatchlist(){
   if(contextBusy||stopped)return;
   contextBusy=true;
@@ -19,6 +38,7 @@ async function reviewWatchlist(){
     for(const mint of watchMints){
       if(stopped)break;
       const report=await collectContext(mint); // free market lookup; never automatic X billing
+      if(report.market?.status==='observed'&&pubkey(report.market.pair))latestPools.set(mint,report.market.pair);
       if(!contextBook.add(report))continue;
       const review=contextBook.at(mint,report.ts,report.source);
       write({...report,review});console.log(JSON.stringify({type:'watch-context',mint,flags:review.flags,liquidity:review.liquidity}));
@@ -91,12 +111,13 @@ if(process.argv.includes('--check')){console.log(JSON.stringify({mode:'WATCH ONL
 else {
   connect();
   void reviewWatchlist();
+  const forensicInterval=setInterval(()=>void reviewForensics(),300000);
   const contextInterval=setInterval(()=>void reviewWatchlist(),60000);
   const interval=setInterval(()=>{
     const text=JSON.stringify(summary());console.log(text);
     try{write({type:'health',receivedAt:Date.now(),...summary()});}catch{errors++;}
     void notify('GEM Hunter — ücretsiz izleme özeti\n'+text);
   },3600000);
-  function stop(){stopped=true;clearInterval(interval);clearInterval(contextInterval);clearTimeout(timer);socket?.close();console.log(JSON.stringify(summary()));process.exit(0);}
+  function stop(){stopped=true;clearInterval(interval);clearInterval(contextInterval);clearInterval(forensicInterval);clearTimeout(timer);socket?.close();console.log(JSON.stringify(summary()));process.exit(0);}
   process.once('SIGTERM',stop);process.once('SIGINT',stop);
 }
