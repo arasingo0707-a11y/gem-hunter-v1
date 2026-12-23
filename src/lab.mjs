@@ -10,6 +10,44 @@ export const profiles=[
   {name:'Agresif',minLiquiditySol:1,minScore:60,positionUsd:10}
 ];
 const minute=60000;
+const hunter={name:'GEM Avcısı',hunter:true,minLiquiditySol:.25,minScore:0,positionUsd:10,maxHoldMs:3*minute};
+function armCounters(){
+  return {paths:new Rejections(),liquid:0,both:0,groups:{unknown:0,observed:0,mixed:0,other:0},causes:{}};
+}
+function trialDecision(a,s,extra,measured,held){
+  // Only a first observation can use assumed movement. Never replace an
+  // expired comparison, measured movement or an exit quote with this proxy.
+  const assumed=!held&&extra?.comparison==='first'&&s.volatility==null&&s.adverseMove==null;
+  const result=a.engine.onSnapshot(assumed?{...s,volatility:.02,adverseMove:.02}:s);
+  const t=a.trial;
+  if(result.action==='buy'){
+    const cap=s.vSol/s.vToken*extra.supply*s.solUsd;
+    const entry={missingHistory:!s.activity,assumed,measured,cap:Number.isFinite(cap)&&cap>0?cap:null,
+      upper:s.risk.top10Share,reserve:s.realSol};
+    t.entries.set(s.mint,entry);
+    result.entry=entry;
+  }
+  if(!held&&result.action==='skip')t.skips[result.reason]=(t.skips[result.reason]??0)+1;
+  return result;
+}
+function trialReport(a){
+  const {startedAt,entries,skips}=a.trial;
+  const groups={complete:{buys:0,closed:0,wins:0,pnl:0},missing:{buys:0,closed:0,wins:0,pnl:0}};
+  let assumed=0,upper=0,inBand=0;
+  const pnl=new Map();
+  for(const leg of a.engine.closed)pnl.set(leg.mint,(pnl.get(leg.mint)??0)+leg.pnl);
+  for(const [mint,e] of entries){
+    const g=e.missingHistory?groups.missing:groups.complete;
+    g.buys++;
+    if(e.assumed)assumed++;
+    if(!e.measured)upper++;
+    if(e.cap>=10000&&e.cap<=20000)inBand++;
+    if(a.engine.positions.has(mint))continue;
+    const net=pnl.get(mint);
+    g.closed++;g.pnl+=net;if(net>0)g.wins++;
+  }
+  return {startedAt,groups,assumed,upper,inBand,skips:{...skips}};
+}
 
 // Count only matched, single-account round trips, using the signer's net SOL
 // debit and credit. A partial exit or missing interval invalidates the pair.
@@ -99,8 +137,7 @@ export class Lab {
     this.mints=new Set();
     this.counts={samples:0,eligibleAge:0,missingActivity:0,missingPriceChange:0,
       actualDistribution:0,upperBound:0,above35:0,creatorSales:0,provenSignals:0};
-    for(const arm of this.arms)Object.assign(arm,{paths:new Rejections(),liquid:0,both:0,
-      groups:{unknown:0,observed:0,mixed:0,other:0},causes:{}});
+    for(const arm of this.arms)Object.assign(arm,armCounters());
   }
   standardOnly(){
     if(this.filtered)return;
@@ -110,10 +147,15 @@ export class Lab {
   open(){return new Set(this.arms.flatMap(a=>[...a.engine.positions.keys()]));}
   missing(mint,ts){for(const a of this.arms)a.engine.markUnavailable(mint,ts);}
   observe(raw,extra,blocked=false){
-    if(extra?.version===110)this.standardOnly();
+    if([110,111].includes(extra?.version))this.standardOnly();
     if(raw.mayhem===true||(this.filtered&&raw.mayhem!==false)){
       return this.arms.map(({name,engine})=>({name,...(raw.mayhem===true&&engine.positions.has(raw.mint)?
         engine.onSnapshot(raw):{action:'skip',reason:'mayhem or unknown mode'})}));
+    }
+    if(extra?.version===111&&!this.hunter){
+      this.hunter={name:hunter.name,...armCounters(),trial:{startedAt:raw.ts,entries:new Map(),skips:{}},
+        engine:new Engine({...hunter,startingUsd:1000,referenceSolUsd:raw.solUsd,maxOpen:2,maxQuoteAgeMs:30000,maxSlip:.07})};
+      this.arms.push(this.hunter);
     }
     const proven=this.wallets.signals(raw,extra);
     const s={...raw,risk:{...raw.risk},activity:raw.activity?{...raw.activity,provenWallets:proven}:null,
@@ -122,7 +164,7 @@ export class Lab {
     const measured=Number.isFinite(share)&&share>=0&&share<=1&&share<=s.risk.top10Share;
     if(measured)s.risk.top10Share=share;
     this.discovery.observe(s,extra,measured);
-    if([18,19,110].includes(extra?.version)){
+    if([18,19,110,111].includes(extra?.version)){
       const q=this.quality;
       q.samples++;
       if(extra.expanded){q.expanded++;if(s.activity)q.recovered++;}
@@ -147,13 +189,13 @@ export class Lab {
         if(Number.isFinite(s.risk.top10Share)&&s.risk.top10Share>=0&&s.risk.top10Share<=.35)a.both++;
       }
       const held=e.positions.has(s.mint);
-      const result=e.onSnapshot(s);
+      const result=a.trial?trialDecision(a,s,extra,measured,held):e.onSnapshot(s);
       const detail=!held&&result.action==='skip'?explainSkip(s,result,e.c,measured,extra?.historyIssue):null;
       if(detail){
         a.groups[detail.group]++;
         for(const key of [...detail.unknown,...detail.observed])a.causes[key]=(a.causes[key]??0)+1;
       }
-      const hit=a.paths.observe(s,held?{}:result,detail);
+      const hit=a.paths.observe(s,held||result.reason==='already sampled'?{}:result,detail);
       if(hit)hits.push({name:a.name,...hit});
       return {name:a.name,...result,...(detail?{detail}:{}),...(hit?{hit}:{})};
     });
@@ -168,7 +210,7 @@ export class Lab {
     return {startedAt:this.startedAt,filtered:this.filtered===true,discovery:this.discovery.report(),quality:structuredClone(this.quality),highlights:[...this.highlights],...this.counts,uniqueMints:this.mints.size,walletPairs:this.wallets.pairs,
       arms:this.arms.map(a=>{
         const e=a.engine,full=e.closed.filter(t=>!t.partial).length;
-        return {name:a.name,...e.report(),buys:full+e.positions.size,fullSales:full,partialSales:e.closed.length-full,
+        return {name:a.name,...e.report(),...(a.trial?{trial:trialReport(a)}:{}),buys:full+e.positions.size,fullSales:full,partialSales:e.closed.length-full,
           groups:{...a.groups},causes:{...a.causes},liquid:a.liquid,both:a.both,missed:a.paths.report(),dailyHalt:e.dailyHalt};
       })};
   }

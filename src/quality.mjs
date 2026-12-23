@@ -33,12 +33,12 @@ export function explainSkip(s,decision,config,measured,history){
       else unknown.push('upper');
     }
     if(risk.creatorDump===true)observed.push('creator');
-    else if(risk.creatorDump!==false)unknown.push(history||'history');
+    else if(risk.creatorDump!==false&&!(config.hunter&&risk.creatorDump==null&&!s.activity))unknown.push(history||'history');
   }else if(decision.reason==='adverse flow/liquidity'){
     if(!Number.isFinite(s.realSol))unknown.push('reserve');
     else if(s.realSol<config.minLiquiditySol)observed.push('thin');
-    if(s.mevRisk===true)observed.push('flow');
-    else if(s.mevRisk!==false)unknown.push(s.volatility==null?'comparison':'flow');
+    if(s.mevRisk===true||(config.hunter&&(s.volatility>.10||s.activity?.sellSol>2*s.activity?.buySol)))observed.push('flow');
+    else if(!config.hunter&&s.mevRisk!==false)unknown.push(s.volatility==null?'comparison':'flow');
   }else if(['missing price','stale quote','invalid quote inputs','unverified source'].includes(decision.reason)){
     unknown.push('quote');
   }

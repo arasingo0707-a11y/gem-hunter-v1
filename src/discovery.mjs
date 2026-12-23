@@ -91,7 +91,7 @@ export class Discovery {
   seen=new Set();
   withSupply=new Set();
   observe(s,r,measured){
-    if(![19,110].includes(r?.version)||s.mayhem===true||(r.version===110&&s.mayhem!==false)||s.source!=='observed-snapshot'||s.venue!=='pump-sol-curve'||
+    if(![19,110,111].includes(r?.version)||s.mayhem===true||(r.version>=110&&s.mayhem!==false)||s.source!=='observed-snapshot'||s.venue!=='pump-sol-curve'||
        s.migrated!==false||s.sameCreationBlock!==false||!positive(s.ts)||!positive(s.quoteTs)||
        s.ts<s.quoteTs||s.ts-s.quoteTs>30000||!finite(s.ageMs)||s.ageMs<0||
        !positive(s.vSol)||!positive(s.vToken))return;

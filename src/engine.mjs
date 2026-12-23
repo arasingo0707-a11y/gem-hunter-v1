@@ -49,16 +49,29 @@ export function quote(s, side, amount, c=defaults) {
   return {ok:true,proceeds:out,fees:gross*(1-Math.max(buffer,s.adverseMove))*rate+fixed,required,impact,buffer};
 }
 
+// Only the independent paper experiment tolerates missing flow evidence.
+// A known sale or adverse observation still vetoes a trade.
+function flowRisk(s,c) {
+  if(!c.hunter)return s.mevRisk!==false;
+  return s.mevRisk===true || s.volatility>.10 ||
+    (s.activity?.sellSol>2*s.activity?.buySol);
+}
+function creatorRisk(s,c) {
+  const flag=s.risk?.creatorDump;
+  return flag!==false && !(c.hunter && flag==null && !s.activity);
+}
+
 export function entryRisk(s,c) {
-  if(Object.hasOwn(s,'mayhem')&&s.mayhem!==false)return 'mayhem or unknown mode';
+  if((c.hunter||Object.hasOwn(s,'mayhem'))&&s.mayhem!==false)return 'mayhem or unknown mode';
+  if(c.hunter&&s.source!=='observed-snapshot')return 'unverified source';
   if (s.source!=='synthetic' && s.source!=='observed-snapshot') return 'unverified source';
   if (s.venue!=='pump-sol-curve' || s.migrated!==false) return 'unsupported venue/migration';
   if (!pos(s.ts) || !pos(s.quoteTs) || s.quoteTs>s.ts || s.ts-s.quoteTs>c.maxQuoteAgeMs) return 'stale quote';
   if (!nonnegative(s.ageMs) || s.ageMs<c.minAgeMs || s.sameCreationBlock!==false) return 'too early/unknown block';
   if (s.risk?.mintAuthorityDisabled!==true || s.risk?.freezeAuthorityDisabled!==true ||
       !unit(s.risk?.top10Share) || s.risk.top10Share>c.maxTop10Share ||
-      s.risk?.supportedTokenProgram!==true || s.risk?.creatorDump!==false) return 'risk unknown/high';
-  if (s.mevRisk!==false || s.realSol<c.minLiquiditySol) return 'adverse flow/liquidity';
+      s.risk?.supportedTokenProgram!==true || creatorRisk(s,c)) return 'risk unknown/high';
+  if (flowRisk(s,c) || s.realSol<c.minLiquiditySol) return 'adverse flow/liquidity';
   if (!pos(s.solUsd) || !pos(s.vSol) || !pos(s.vToken)) return 'missing price';
   return null;
 }
@@ -127,10 +140,10 @@ export class Engine {
       const trail=strong?.30:.18;
       let reason='',fraction=1;
       const remainingCap=p.cost;
-      if(s.mayhem===true||this.halted||this.dailyHalt||s.mevRisk!==false||s.risk?.creatorDump!==false||s.risk?.mintAuthorityDisabled!==true||s.risk?.freezeAuthorityDisabled!==true||s.risk?.supportedTokenProgram!==true||!unit(s.risk?.top10Share)||s.risk.top10Share>this.c.maxTop10Share)reason='risk exit';
+      if(s.mayhem===true||this.halted||this.dailyHalt||flowRisk(s,this.c)||creatorRisk(s,this.c)||s.risk?.mintAuthorityDisabled!==true||s.risk?.freezeAuthorityDisabled!==true||s.risk?.supportedTokenProgram!==true||!unit(s.risk?.top10Share)||s.risk.top10Share>this.c.maxTop10Share)reason='risk exit';
       else if(ratio<=.65)reason='loss threshold';
       else if(ratio<=p.peakRatio*(1-trail))reason='trailing exit';
-      else if(s.ts-p.opened>=this.c.maxHoldMs&&!strong)reason='time exit';
+      else if(s.ts-p.opened>=this.c.maxHoldMs&&(this.c.hunter||!strong))reason='time exit';
       else if(!p.partial && ratio>=2){reason='partial profit';fraction=.5;}
       else if(!strong && ratio>=1.6)reason='weak momentum profit';
       this.metrics(s.ts);
@@ -150,6 +163,7 @@ export class Engine {
       return {action:fraction===1?'sell':'partial',reason,pnlSol:pnl};
     }
     if(this.halted||this.dailyHalt)return this.reject('portfolio halt');
+    if(this.c.hunter&&this.cooldown.has(s.mint))return this.reject('already sampled');
     if(s.ts<(this.cooldown.get(s.mint)??0))return this.reject('cooldown');
     if(this.positions.size>=this.c.maxOpen)return this.reject('position cap');
     if(s.contextRiskBlock===true)return this.reject('context concentration/liquidity risk');
@@ -161,15 +175,30 @@ export class Engine {
     // Evaluate the immediate liquidation and a hypothetical recovery scenario.
     // The scenario is a hurdle, NOT a prediction or verified statistical edge.
     const immediate=quote(s,'sell',q.units,this.c);
-    const raised={...s,vSol:s.vSol*Math.sqrt(1+this.c.scenarioRise),
-      vToken:s.vToken/Math.sqrt(1+this.c.scenarioRise)};
-    const target=quote(raised,'sell',q.units,this.c);
-    if(!immediate.ok||!target.ok||target.proceeds/q.cost-1<this.c.minEdge)return this.reject('net hurdle / sellability');
+    let assessment;
+    if(this.c.hunter){
+      // Check both the post-buy curve and the unmodified observed reserves.
+      // Never carry synthetic liquidity forward into a later mark or sale.
+      const net=this.c.positionUsd/s.solUsd*(1-s.fees.curve-s.fees.provider);
+      const delta=s.vToken*net/(s.vSol+net);
+      const after={...s,vSol:s.vSol+net,realSol:s.realSol+net,vToken:s.vToken-delta,realToken:s.realToken-delta};
+      const reverse=quote(after,'sell',q.units,this.c);
+      if(!immediate.ok||!reverse.ok)return this.reject('no round trip');
+      const roundTripLoss=1-Math.min(immediate.proceeds,reverse.proceeds)/q.cost;
+      if(roundTripLoss>.15)return this.reject('round trip cost');
+      assessment={roundTripLoss};
+    }else{
+      const raised={...s,vSol:s.vSol*Math.sqrt(1+this.c.scenarioRise),
+        vToken:s.vToken/Math.sqrt(1+this.c.scenarioRise)};
+      const target=quote(raised,'sell',q.units,this.c);
+      if(!immediate.ok||!target.ok||target.proceeds/q.cost-1<this.c.minEdge)return this.reject('net hurdle / sellability');
+      assessment={scenarioNet:target.proceeds/q.cost-1};
+    }
     this.cash-=q.cost;this.fees+=q.fees;
     this.positions.set(s.mint,{source:s.source,units:q.units,cost:q.cost,mark:immediate.proceeds,
       opened:s.ts,markTs:s.ts,partial:false,peakRatio:immediate.proceeds/q.cost,unpriced:false});
     this.metrics(s.ts);
-    return {action:'buy',costSol:q.cost,slippage:q.required,scenarioNet:target.proceeds/q.cost-1};
+    return {action:'buy',costSol:q.cost,slippage:q.required,...assessment};
   }
   markUnavailable(mint,ts) {
     const p=this.positions.get(mint);if(!p||!pos(ts)||ts<this.lastTs)return false;

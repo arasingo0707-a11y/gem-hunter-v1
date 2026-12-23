@@ -9,7 +9,7 @@ import {collectContext,ContextBook} from './context.mjs';
 import {RpcStats} from './quality.mjs';
 import {Lab} from './lab.mjs';
 import {checkSocial,SocialBook} from './social-links.mjs';
-import {formatSocial,formatSocialRow,formatDiscovery,formatQuality,formatHit,formatLab,formatPaperReport,formatPaperTrade} from './report-tr.mjs';
+import {formatPreview,formatSocial,formatSocialRow,formatDiscovery,formatQuality,formatHit,formatLab,formatPaperReport,formatPaperTrade} from './report-tr.mjs';
 const cap=160*1024*1024,period=7*86400000;
 export const pilotConfig=referenceSolUsd=>({startingUsd:1000,referenceSolUsd,maxOpen:2,maxQuoteAgeMs:30000});
 export function restoreJournal(rows,{historical=false}={}){
@@ -18,7 +18,7 @@ export function restoreJournal(rows,{historical=false}={}){
     !(header.referenceSolUsd>0))throw Error('Invalid paper journal header; do not reset');
   const engine=new Engine(pilotConfig(header.referenceSolUsd)),context=new ContextBook(),candidates=new Map(),markers=new Map();
   const socials=new SocialBook();
-  let snapshots=0,contexts=0,ended=false,lab=null,filtered=false;
+  let snapshots=0,contexts=0,ended=false,lab=null,filtered=false,hunterEra=false;
   for(const r of rows.slice(1)){
     if(ended)throw Error("Unexpected record after session end");
     if(r.type==='window-end'){ended=true;continue;}
@@ -33,11 +33,13 @@ export function restoreJournal(rows,{historical=false}={}){
       r.marker?.ts!==r.snapshot.ts)throw Error('Invalid paper journal record');
     const s={...r.snapshot};
     if(!Number.isFinite(s.ts)||s.ts<engine.lastTs||s.ts<=(engine.seenTs.get(s.mint)??0))throw Error('Invalid journal order');
-    if(r.research?.version===110){
+    if(hunterEra&&r.research?.version!==111)throw Error('Legacy snapshot after V1.11 boundary');
+    if(r.research?.version===111)hunterEra=true;
+    if([110,111].includes(r.research?.version)){
       if(typeof s.mayhem!=='boolean')throw Error('Missing verified curve mode');
       filtered=true;
     }else if(filtered)throw Error('Legacy snapshot after V1.10 boundary');
-    if([17,18,19,110].includes(r.research?.version)||historical){
+    if([17,18,19,110,111].includes(r.research?.version)||historical){
       lab??=new Lab(historical?header.referenceSolUsd:s.solUsd,historical?header.startedAt:s.ts);
       lab.observe(s,r.research,context.at(s.mint,s.ts,s.source).riskBlock===true);
     }else if(lab)throw Error('Missing V1.10 data after upgrade');
@@ -46,8 +48,19 @@ export function restoreJournal(rows,{historical=false}={}){
   }
   return {header,engine,context,candidates,markers,snapshots,contexts,ended,lab,socials};
 }
+// Separate, read-only replay. Do not backfill the new account on startup.
+export function previewHunter(rows){
+  const end=rows.findIndex(r=>r.type==='snapshot'&&r.research?.version===111);
+  const past=rows.slice(0,end<0?rows.length:end).map(r=>
+    r.type==='snapshot'&&r.research?.version===110?{...r,research:{...r.research,version:111}}:r);
+  return restoreJournal(past).lab?.report().arms.find(a=>a.trial);
+}
 async function notify(message){
   const token=process.env.TELEGRAM_BOT_TOKEN,chat=process.env.TELEGRAM_CHAT_ID;if(!token||!chat)return;
+  if(message.length>4000){
+    const split=message.lastIndexOf('\n',4000);
+    if(split>0){await notify(message.slice(0,split));return notify(message.slice(split+1));}
+  }
   try{const r=await fetch('https://api.telegram.org/bot'+token+'/sendMessage',{
     method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({chat_id:chat,text:message}),signal:AbortSignal.timeout(8000)});
     if(!r.ok)console.warn('Telegram HTTP',r.status);
@@ -123,15 +136,17 @@ async function run(){
     console.log(JSON.stringify({mode:'LIVE PAPER ONLY',journalExists:existsSync(path),telegramConfigured:!!(process.env.TELEGRAM_BOT_TOKEN&&process.env.TELEGRAM_CHAT_ID),paidApis:false}));return;
   }
   const status=process.argv.includes('--status');
-  if(status||process.argv.includes('--compare')||process.argv.includes('--validate')){
+  const preview=process.argv.includes('--hunter-preview');
+  if(status||preview||process.argv.includes('--compare')||process.argv.includes('--validate')){
     if(statSync(path).size>cap)throw Error('Journal exceeds limit');
     const raw=readFileSync(path,'utf8');
     const end=raw.lastIndexOf('\n');
     if(end<0||process.argv.includes('--validate')&&end!==raw.length-1)throw Error('Incomplete journal');
     const rows=raw.slice(0,end).split('\n').map(JSON.parse);
+    if(preview){console.log(formatPreview(previewHunter(rows)));return;}
     const state=restoreJournal(rows,{historical:process.argv.includes('--compare')});
     state.lab?.standardOnly();
-    console.log('V1.10 • Kayıt sayısı',state.snapshots,'• İlk oturum',new Date(state.header.startedAt).toISOString());
+    console.log('V1.11 • Kayıt sayısı',state.snapshots,'• İlk oturum',new Date(state.header.startedAt).toISOString());
     if(process.argv.includes('--compare')&&state.lab){
       console.log('Geçmiş kayıtların sanal tekrarı');
       console.log(formatLab(state.lab.report()));
@@ -300,7 +315,7 @@ async function run(){
       if(s.mayhem===false)void reviewSocial(s.mint,live.candidate.metadataUri);
       if(hits.length)void notify(formatHit(hits,socials.records.get(s.mint)));
       const trades=decisions.filter(d=>['buy','sell','partial'].includes(d.action));
-      if(trades.length)void notify(trades.map(d=>'V1.10 '+d.name+'\n'+formatPaperTrade(s.mint,d)+'\n'+formatSocialRow(socials.records.get(s.mint))).join('\n\n'));
+      if(trades.length)void notify(trades.map(d=>'V1.11 '+d.name+'\n'+formatPaperTrade(s.mint,d)+'\n'+formatSocialRow(socials.records.get(s.mint))).join('\n\n'));
       console.log(JSON.stringify({type:'paper-comparison',mint:s.mint,ts:s.ts,decisions}));
       markers.set(s.mint,live.marker);snapshots++;
       const result=engine.onSnapshot(s);console.log(JSON.stringify({type:'paper-decision',mint:s.mint,ts:s.ts,...result,activityComplete:live.activityComplete}));
@@ -324,7 +339,7 @@ async function run(){
     }
   }
   if(!state.ended&&Date.now()-header.startedAt<period)expire();
-  console.log('GEM Hunter V1.10 | SANAL TEST');console.log(JSON.stringify(report()));
+  console.log('GEM Hunter V1.11 | SANAL TEST');console.log(JSON.stringify(report()));
   if(Date.now()-header.startedAt>=period||state.ended){finishWindow();return;}
   process.once('SIGTERM',stop);process.once('SIGINT',stop);
   connect();interval=setInterval(()=>void tick(),12000);

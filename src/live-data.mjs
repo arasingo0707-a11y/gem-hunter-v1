@@ -244,7 +244,7 @@ export async function observeCandidate(candidate,price,previous,{reader=new RpcR
   const adverse=volatility;
   const observedMevProxy=activity.complete&&volatility!==null?volatility>.10||activity.sellSol>activity.buySol*2:null;
   return {status:'snapshot',candidate,activityComplete:activity.complete,
-    research:{version:110,creator:state.creator,supply:state.supply,expanded:page.limit===28,historyIssue:activity.issue??null,
+    research:{version:111,creator:state.creator,supply:state.supply,expanded:page.limit===28,historyIssue:activity.issue??null,
       comparison:move!==null?'ready':previous?'expired':'first',distribution:owners,censusUnavailable,trades:activity.complete?activity.trades:null},marker:{ts,spot},
     snapshot:{type:'snapshot',source:'observed-snapshot',mint:candidate.mint,ts,quoteTs,
       venue:'pump-sol-curve',mayhem:state.mayhem,migrated:state.migrated,sameCreationBlock:res.context.slot<=candidate.slot,

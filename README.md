@@ -1,10 +1,22 @@
-# GEM Hunter V1.10 | Mayhem filtresi ve sosyal medya kontrolü
+# GEM Hunter V1.11 | GEM Avcısı sanal alım deneyi
 
 Yalnızca simülasyon çalışır. Program emir göndermez, özel anahtar istemez ve ücretli veri akışı açmaz. Güncelleme mevcut yedi günlük pilotun başlangıç ve bitiş tarihlerini, bakiyelerini ve işlem geçmişini korur.
 
+## GEM Avcısı nasıl çalışır?
+
+Yeni hesap, modunun standart olduğu doğrulanmış ilk V1.11 gözleminde 1.000 $ karşılığı sanal SOL ile başlar. İlk pilot, Mevcut, Dengeli ve Agresif hesapları kendi kurallarıyla devam eder. Açık pozisyonlar takipte önceliklidir. Bu yüzden yeni alımlar yeni coin taramasını yavaşlatabilir.
+
+- **Giriş** için en az 0,25 SOL gerçek rezerv gerekir. Coin 60–600 saniye yaşında olmalıdır. Her coin için tek sanal alım, alım başına 10 $ artı sabit giderler ve aynı anda en fazla iki pozisyon sınırı vardır. Puan eşiği ve fiyatın %30 yükseleceği senaryoya dayalı koşul bu hesapta kullanılmaz. Sosyal medya bilgisi ve piyasa değeri giriş şartı değildir.
+- **Eksik kanıt** kabul edildiğinde alım işaretlenir. Eksik işlem geçmişinde kurucu satışı ve olumsuz akış gözden kaçabilir. Yalnızca ilk karşılaştırmada hareket bilinmiyorsa maliyet hesabı için %2 varsayılır. Süresi dolmuş kıyas ve çıkışlar için bu varsayım kullanılmaz. Yeni satış fiyatı hesaplanamazsa pozisyon açık ve fiyatsız kalır, değeri sıfır sayılır.
+- **Korunan kontroller** arasında Mayhem ve belirsiz modun elenmesi, yetkiler, gözlenen kurucu satışı ve olumsuz akış, ilk 10 payı veya üst sınırı için %35 sınırı, taze veri, bağlam riski, zarar limitleri ve işlem başına %7 kayma tavanı bulunur. Alımdan hemen sonra satış hem güncel hem de alımla değişecek rezervlerde hesaplanır. İki tahminden birinde satış yapılamazsa veya masraflar dahil tahmini kayıp %15'i aşarsa alım yapılmaz. Bu kontrol sonraki satışın gerçekleşmesini garanti etmez.
+- **Çıkış** için mevcut risk, zarar, takip ve kâr kuralları çalışır. Üç dakika dolduğunda ilk geçerli satış fiyatında kalan pozisyon için çıkış denenir. Sonraki fiyatlar gözlenen rezervlere dayanır. Sanal alımın eklediği SOL sonraki ölçümlere taşınmaz.
+- **Sonuçlar** Telegram bildirimlerinde ve durum raporunda görünür. Alım anında geçmişi eksik ve tam olan gruplar ayrı gösterilir. Kârlı sayısı ve grup net sonucu yalnız tamamen kapanmış pozisyonların tüm satışlarını içerir. Toplam portföy değişimi açık pozisyonları da içerir. 10–20 bin $ piyasa değeri aralığındaki alımlar ayrıca sayılır.
+
+Kurulum sırasında V1.10 gözlemlerinin ayrı bir kopyasıyla geçmiş denemesi yapılır. Bu okuma Telegram bildirimi göndermez ve pilot hesabına ya da yeni hesaba işlem eklemez. O dönemde bazı coinler sonraki dakikalarda izlenmediği için geçmiş denemesinde açık kalan pozisyonlar olabilir. Tekrar görmek için sunucuda proje dizininde `docker compose exec -T gem-hunter npm run paper:preview` çalıştırın.
+
 ## V1.10 ile değişenler
 
-- **Mayhem filtresi** pilotu ve üç sanal profili kapsar. Doğrulanan Pump oluşturma işleminde Mayhem açıksa aday doğrudan elenir. Diğer adaylarda kesinleşmiş Pump eğri hesabının `is_mayhem_mode` alanı kontrol edilir. Yalnızca açıkça kapalı olduğu doğrulanan coinler değerlendirilir. Arz büyüklüğü veya coin adı ile karar verilmez. Mod okunamıyorsa yeni giriş yapılmaz. Mayhem coinleri için yeni alım, ret sonrası fiyat bildirimi, sosyal sorgu, cüzdan puanı veya davranış takibi yapılmaz. Eski bir açık sanal pozisyon varsa sadece doğrulanabilen risk çıkışı denenir. Çıkış hesaplanamazsa pozisyon fiyatsız kalır.
+- **Mayhem filtresi** pilotu ve tüm sanal profilleri kapsar. Doğrulanan Pump oluşturma işleminde Mayhem açıksa aday doğrudan elenir. Diğer adaylarda kesinleşmiş Pump eğri hesabının `is_mayhem_mode` alanı kontrol edilir. Yalnızca açıkça kapalı olduğu doğrulanan coinler değerlendirilir. Arz büyüklüğü veya coin adı ile karar verilmez. Mod okunamıyorsa yeni giriş yapılmaz. Mayhem coinleri için yeni alım, ret sonrası fiyat bildirimi, sosyal sorgu, cüzdan puanı veya davranış takibi yapılmaz. Eski bir açık sanal pozisyon varsa sadece doğrulanabilen risk çıkışı denenir. Çıkış hesaplanamazsa pozisyon fiyatsız kalır.
 - **Geçmiş** dosyada korunur. V1.9 ve öncesi mod bilgisi taşımadığı için o dönemin istatistiklerini doğrulanmış verilerle karıştırmıyoruz. Cüzdan geçmişi, ret sonrası hareketler, dağılım, veri kalitesi ve erken davranış araştırması V1.10 gözlemleriyle yeniden başlar. Normal yeniden başlatmalar V1.10 verilerini de geri yükler. Portföy toplamları tüm dönemi içerir. Saatlik Telegram mesajında son başlatmadan beri elenen Mayhem sayısı ayrıca gösterilir.
 - **Sosyal medya** kontrolü her uygun coinin ilk gözleminden sonra arka planda bir kez yapılır. Oluşturma işlemindeki IPFS veya Arweave bağlantısından erişilebilen coin bilgilerinde X ve Telegram alanları aranır. Yalnız desteklenen açık profil, X gönderisi, topluluk veya Telegram bağlantıları sınırlı sürede kontrol edilir. Harici proje siteleri ziyaret edilmez. Bu özellik ücretli X API'sini etkinleştirmez. Hesap açmaya, mesaj göndermeye veya bir gruba katılmaya çalışmaz.
 - **Sonuçları okuma** Bağlantı eklenmiş olması, sayfanın görülebilmesi ve açık sayfa içeriğinde aynı büyük/küçük harflerle tam mint adresinin bulunması ayrı ölçülür. Hesabın gerçekten kurucuya ait olduğu kanıtlanamaz. Giriş ekranı, erişim engeli, hız sınırı veya zaman aşımı doğrulanamadı olarak gösterilir. Okunamayan coin bilgisi ile bağlantı eklenmemiş olması ayrıdır. Bu ölçüm tek başına alım puanını etkilemez. Kontrol bitmeden giden ilk bildirimde sonuç henüz görünmeyebilir. Saatlik özette toplamlar, `paper:status` çıktısında ayrıca son beş sonuç yer alır. Tek coin için `npm run paper:status -- MINT_ADRESI` kullanılabilir.
@@ -16,10 +28,10 @@ Teknik kaynaklar [Pump hesap şeması](https://github.com/pump-fun/pump-public-d
 Sunucuda proje klasöründen çalıştırın.
 
 ```sh
-git pull --ff-only origin main && sh upgrade-v110.sh
+git pull --ff-only origin main && sh upgrade-v111.sh
 ```
 
-Komut imajı oluşturur, mevcut kayıtları kontrol eder ve sanal hesapları ve V1.10 analiz özetini gösterir. Sonra pilotu kısa süre durdurur, ana dizininizde gem-hunter-backup ile başlayan özel bir klasöre günlük yedeği alır ve aynı veri biriminden yeniden başlatır. Bu sırada Telegram durdurma mesajı gelebilir. Eski ve yeni botu aynı anda açmayın. Hata olursa kayıtları, .env dosyasını ve kilidi silmeyin. Durumu kontrol etmek için aşağıdaki komutları kullanın.
+Komut imajı oluşturur, mevcut kayıtları kontrol eder ve GEM Avcısı geçmiş denemesini gösterir. Sonra pilotu kısa süre durdurur, ana dizininizde gem-hunter-backup ile başlayan özel bir klasöre günlük yedeği alır ve aynı veri biriminden yeniden başlatır. Bu sırada Telegram durdurma mesajı gelebilir. Eski ve yeni botu aynı anda açmayın. Hata olursa kayıtları, .env dosyasını ve kilidi silmeyin. Durumu kontrol etmek için aşağıdaki komutları kullanın.
 
 ```sh
 docker compose ps
