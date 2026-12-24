@@ -13,11 +13,15 @@ export function parseBoard(body,name,now){
   if(!['movers','trending'].includes(name)||data?.board!==name||meta?.source!=='pump.fun'||
      !Array.isArray(data.entries)||data.entries.length>150||
      !fresh(fetched,now)||!fresh(data.serverTs,now))throw Error('invalid board');
-  const mints=new Set();
+  const mints=new Set(),hints=new Map();
   for(const row of data.entries){
-    if(row?.c==='solana:mainnet'&&row.lp==='pump'&&pubkey(row.m))mints.add(row.m);
+    if(row?.c==='solana:mainnet'&&row.lp==='pump'&&pubkey(row.m)){
+      mints.add(row.m);
+      hints.set(row.m,{age:Number.isFinite(row.age)&&row.age>=0?row.age:null,
+        cap:Number.isFinite(row.mc)?row.mc:0,graduated:row.gd>0});
+    }
   }
-  return {name,ts:Math.min(fetched,data.serverTs),mints};
+  return {name,ts:Math.min(fetched,data.serverTs),mints,hints};
 }
 
 // Save only the exact address, decisions and timestamps for repeatable replay.
@@ -49,8 +53,12 @@ export class Boards{
     const now=this.clock(),cached=this.cache.get(name);
     if(now<this.retry)return null;
     if(cached&&fresh(cached.ts,now))return cached;
-    if(this.calls>=maxCalls){this.status='limit';return null;}
     try{
+      // Include diagnostic reads made by another process since boot.
+      if(this.path&&existsSync(this.path)){
+        this.calls=Math.max(this.calls,readFileSync(this.path,'utf8').split('\n').filter(Boolean).length);
+      }
+      if(this.calls>=maxCalls){this.status='limit';return null;}
       if(this.path)appendFileSync(this.path,now+'\n',{mode:0o600});
       this.calls++;
     }catch{this.status='storage';return null;}
@@ -86,9 +94,62 @@ export class Boards{
     }
     return {...result,checkedAt:this.clock()};
   }
+  async discover(){
+    const a=await this.read('movers'),b=a&&await this.read('trending');
+    const now=this.clock();
+    if(!b||!fresh(a.ts,now)||!fresh(b.ts,now))return null;
+    const common=[...a.mints].filter(m=>b.mints.has(m)),entries=[];
+    for(const mint of common){
+      const x=a.hints.get(mint),y=b.hints.get(mint);
+      if(x.graduated||y.graduated||x.age>600||y.age>600)continue;
+      // Hints affect queue priority only. Chain time, mode and MCAP are
+      // independently verified again before any simulated order.
+      entries.push({mint,age:x.age??y.age,cap:Math.max(x.cap,y.cap)});
+    }
+    entries.sort((x,y)=>Number(y.age>=60)-Number(x.age>=60)||y.cap-x.cap);
+    return {both:common.length,entries,expiresAt:Math.min(a.ts,b.ts)+ttl};
+  }
   async diagnostic(){
     const a=await this.read('movers'),b=a&&await this.read('trending');
     if(!b||!fresh(a.ts,this.clock()))return null;
     return {movers:a.mints.size,trending:b.mints.size,both:[...a.mints].filter(m=>b.mints.has(m)).length};
+  }
+}
+
+// Target one full scan every 20 minutes. Spread the remaining call budget
+// across the remaining pilot time, keeping spare pairs for local MCAP hits.
+export class BoardScan {
+  constructor(boards,end,onScan){
+    this.boards=boards;this.end=end;this.onScan=onScan;
+    this.next=0;this.lockedUntil=0;this.pending=null;
+    this.stats={scans:0,errors:0,common:0,shortlist:0,queued:0};
+  }
+  async refresh(onDemand=false){
+    if(this.pending)return this.pending;
+    const b=this.boards,now=b.clock(),remaining=this.end-now;
+    if(remaining<=0||now<this.lockedUntil||now<b.retry)return;
+    const pairs=Math.floor((maxCalls-b.calls)/2);
+    if(pairs<1){b.status='limit';return;}
+    if(now<this.next&&(!onDemand||pairs<=Math.ceil(remaining/1200000)))return;
+    this.lockedUntil=now+61000;
+    this.next=now+Math.max(1200000,Math.ceil(remaining/pairs));
+    this.pending=b.discover().then(info=>{
+      if(!info){this.stats.errors++;return;}
+      this.stats.scans++;
+      this.stats.common=info.both;
+      this.stats.shortlist=info.entries.length;
+      this.stats.queued+=this.onScan(info);
+    }).finally(()=>{this.pending=null;});
+    return this.pending;
+  }
+  async check(mint){
+    await this.refresh(true);
+    const now=this.boards.clock(),result={mint,checkedAt:now};
+    for(const name of ['movers','trending']){
+      const row=this.boards.cache.get(name);
+      if(now<this.boards.retry||!fresh(row?.ts,now))return null;
+      result[name]={ts:row.ts,found:row.mints.has(mint)};
+    }
+    return result;
   }
 }

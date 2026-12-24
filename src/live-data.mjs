@@ -190,15 +190,46 @@ export async function solUsd(fetcher=fetch){
     return x.data?.base==='SOL'&&x.data?.currency==='USD'&&n(v)&&v>0?v:null;
   }catch{return null;}
 }
+// A board entry is only a hint. Resolve the Pump creation independently
+// when its signature wasn't observed on the new-token stream.
+export async function boardCreation(reader,mint,now){
+  if(!pubkey(mint))return null;
+  let before;
+  const oldest=[];
+  for(let page=0;page<2;page++){
+    const rows=await reader.signatures(mint,1000,before);
+    if(!Array.isArray(rows)||rows.length>1000)return null;
+    for(const r of rows){
+      if(r?.err===null&&sigValid(r.signature)){
+        oldest.push(r.signature);
+        if(oldest.length>3)oldest.shift();
+      }
+    }
+    if(rows.length<1000)break;
+    before=rows.at(-1)?.signature;
+    if(!sigValid(before))return null;
+  }
+  for(const sig of oldest.reverse()){
+    const v=verifiedCreation(await reader.transaction(sig),sig,mint);
+    if(v&&v.createdAt>0&&v.createdAt<=now&&now-v.createdAt<=600000)return v;
+  }
+  return null;
+}
 export async function observeCandidate(candidate,price,previous,{reader=new RpcReader({maxCalls:36,delayMs:350}),clock=Date.now,limit=8,census=false,held=false}={}){
   const started=clock();
   if(!candidate.createdAt){
-    const create=await reader.transaction(candidate.signature);
-    const verified=verifiedCreation(create,candidate.signature,candidate.mint);
+    let verified;
+    if(sigValid(candidate.signature)){
+      const create=await reader.transaction(candidate.signature);
+      verified=verifiedCreation(create,candidate.signature,candidate.mint);
+    }
+    if(!verified&&candidate.fromBoard)verified=await boardCreation(reader,candidate.mint,started);
     if(!verified)return {status:'creation-unverified'};
     if(verified.mayhemDetected&&!held)return {status:'mayhem-excluded'};
     candidate={...candidate,...verified};
   }
+  if(candidate.fromBoard&&!held&&(candidate.createdAt>started||started-candidate.createdAt>600000))
+    return {status:'outside-entry-window'};
   if(![8,16].includes(limit))throw Error('Invalid sample limit');
   const page=await signatureWindow(reader,candidate.curve,limit,started);
   const {rows}=page,txs=new Map();
@@ -244,7 +275,7 @@ export async function observeCandidate(candidate,price,previous,{reader=new RpcR
   const adverse=volatility;
   const observedMevProxy=activity.complete&&volatility!==null?volatility>.10||activity.sellSol>activity.buySol*2:null;
   return {status:'snapshot',candidate,activityComplete:activity.complete,
-    research:{version:113,creator:state.creator,supply:state.supply,expanded:page.limit===28,historyIssue:activity.issue??null,
+    research:{version:114,creator:state.creator,supply:state.supply,expanded:page.limit===28,historyIssue:activity.issue??null,
       comparison:move!==null?'ready':previous?'expired':'first',distribution:owners,censusUnavailable,trades:activity.complete?activity.trades:null},marker:{ts,spot},
     snapshot:{type:'snapshot',source:'observed-snapshot',mint:candidate.mint,ts,quoteTs,
       venue:'pump-sol-curve',mayhem:state.mayhem,migrated:state.migrated,sameCreationBlock:res.context.slot<=candidate.slot,

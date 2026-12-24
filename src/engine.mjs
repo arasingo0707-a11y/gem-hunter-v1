@@ -120,6 +120,30 @@ export class Engine {
     if (eq<=this.peak*(1-this.c.maxDrawdown)) this.halted=true;
     if (eq<=this.dayPeak*(1-this.c.maxDailyDrawdown)) this.dailyHalt=true;
   }
+  activeCount(){return [...this.positions.values()].filter(p=>!p.parkedAt).length;}
+  // Only a journalled maintenance event frees capacity. Old replays still
+  // accumulate failure times but cannot retroactively change any decisions.
+  parkDue(ts){
+    const moved=[];
+    if(!pos(ts)||ts<this.lastTs)return moved;
+    for(const [mint,p] of this.positions){
+      if(p.parkedAt||!p.unpriced||!pos(p.failedSince)||ts-p.failedSince<300000)continue;
+      p.mark=0;p.parkedAt=ts;p.retryAt=ts+600000;
+      moved.push({mint,cost:p.cost});
+    }
+    if(moved.length)this.lastTs=ts;
+    return moved;
+  }
+  unavailable(p,ts,s){
+    p.mark=0;p.unpriced=true;p.failedSince??=ts;
+    if(p.parkedAt){
+      // The comparison expires in 120s. A single extra sample can rebuild
+      // it if the observed reserves could actually cover the full exit.
+      p.probing=!!(!p.probing&&s&&s.volatility==null&&pos(s.vToken)&&pos(s.vSol)&&
+        s.realSol>=s.vSol*p.units/(s.vToken+p.units));
+      p.retryAt=ts+(p.probing?12000:600000);
+    }
+  }
   onSnapshot(s,research) {
     if (!s || typeof s.mint!=='string' || !s.mint || !pos(s.ts) || s.ts<this.lastTs ||
         s.ts<=(this.seenTs.get(s.mint)??0)) return this.reject('duplicate/out-of-order');
@@ -139,18 +163,19 @@ export class Engine {
       // Unknown, stale, migrated and unfillable exits never become fictional profits.
       if (s.source!==p.source || s.venue!=='pump-sol-curve' || s.migrated!==false ||
           !pos(s.quoteTs) || s.quoteTs>s.ts || s.ts-s.quoteTs>this.c.maxQuoteAgeMs) {
-        p.mark=0;p.unpriced=true;this.failures++;this.metrics(s.ts);return this.reject('unverified exit');
+        this.unavailable(p,s.ts);this.failures++;this.metrics(s.ts);return this.reject('unverified exit');
       }
       const q=quote(s,'sell',p.units,this.c);
-      if(!q.ok){p.mark=0;p.unpriced=true;this.failures++;this.metrics(s.ts);return this.reject('exit unfillable');}
-      p.mark=q.proceeds;p.markTs=s.ts;p.unpriced=false;
+      if(!q.ok){this.unavailable(p,s.ts,s);this.failures++;this.metrics(s.ts);return this.reject('exit unfillable');}
+      p.mark=q.proceeds;p.markTs=s.ts;p.unpriced=false;delete p.failedSince;
       const ratio=q.proceeds/p.cost;
       p.peakRatio=Math.max(p.peakRatio,ratio);
       const strong=score(s)>=80 && s.mevRisk===false && entryRisk(s,this.c)===null;
       const trail=strong?.30:.18;
       let reason='',fraction=1;
       const remainingCap=p.cost;
-      if(s.mayhem===true||this.halted||this.dailyHalt||flowRisk(s,this.c)||creatorRisk(s,this.c)||s.risk?.mintAuthorityDisabled!==true||s.risk?.freezeAuthorityDisabled!==true||s.risk?.supportedTokenProgram!==true||!unit(s.risk?.top10Share)||s.risk.top10Share>this.c.maxTop10Share)reason='risk exit';
+      if(p.parkedAt)reason='recovered exit';
+      else if(s.mayhem===true||this.halted||this.dailyHalt||flowRisk(s,this.c)||creatorRisk(s,this.c)||s.risk?.mintAuthorityDisabled!==true||s.risk?.freezeAuthorityDisabled!==true||s.risk?.supportedTokenProgram!==true||!unit(s.risk?.top10Share)||s.risk.top10Share>this.c.maxTop10Share)reason='risk exit';
       else if(ratio<=.65)reason='loss threshold';
       else if(ratio<=p.peakRatio*(1-trail))reason='trailing exit';
       else if(s.ts-p.opened>=this.c.maxHoldMs&&(this.c.hunter||!strong))reason='time exit';
@@ -175,7 +200,7 @@ export class Engine {
     if(this.halted||this.dailyHalt)return this.reject('portfolio halt');
     if(this.c.hunter&&this.cooldown.has(s.mint))return this.reject('already sampled');
     if(s.ts<(this.cooldown.get(s.mint)??0))return this.reject('cooldown');
-    if(this.positions.size>=this.c.maxOpen)return this.reject('position cap');
+    if(this.activeCount()>=this.c.maxOpen)return this.reject('position cap');
     if(s.contextRiskBlock===true)return this.reject('context concentration/liquidity risk');
     // Old journal rows must reconstruct the original ledgers, including open
     // positions below the new floor. Exits above never consult this check.
@@ -226,13 +251,15 @@ export class Engine {
   }
   markUnavailable(mint,ts) {
     const p=this.positions.get(mint);if(!p||!pos(ts)||ts<this.lastTs)return false;
-    p.mark=0;p.unpriced=true;this.lastTs=ts;this.metrics(ts);return true;
+    this.unavailable(p,ts);this.lastTs=ts;this.metrics(ts);return true;
   }
   report() {
+    const parked=[...this.positions.values()].filter(p=>p.parkedAt);
     const net= sum(this.closed.map(t=>t.pnl)), eq=this.equity();
     return {mode:'PAPER counterfactual',events:this.events,startingSol:this.startSol,cashSol:this.cash,
       markedEquitySol:eq,markedEquityUsd:eq*this.lastSolUsd,solReturn: eq/this.startSol-1,
-      realizedPnlSol:net,feesSol:this.fees,open:this.positions.size,
+      realizedPnlSol:net,feesSol:this.fees,open:this.positions.size,activeOpen:this.activeCount(),
+      parked:parked.length,parkedCostSol:sum(parked.map(p=>p.cost)),
       unpriced:[...this.positions.values()].filter(p=>p.unpriced).length,
       exitLegs:this.closed.length,winningLegs:this.closed.filter(t=>t.pnl>0).length,
       maxDrawdown:this.maxDrawdown,halted:this.halted,failedExitQuotes:this.failures,

@@ -34,6 +34,7 @@ const reasons={
   'unverified exit':'Çıkış verisi doğrulanamadı',
   'exit unfillable':'Çıkış fiyatı hesaplanamadı',
   'partial unfillable':'Kısmi çıkış fiyatı hesaplanamadı',
+  'recovered exit':'Ayrı izlenen pozisyon için satış koşulları sağlandı',
   'risk exit':'Risk nedeniyle çıkış',
   'loss threshold':'Zarar eşiği',
   'trailing exit':'Takip eden zarar eşiği',
@@ -42,6 +43,16 @@ const reasons={
   'weak momentum profit':'Zayıflayan hareketle kâr alma',
 };
 const label=k=>Object.hasOwn(reasons,k)?reasons[k]:'Diğer / tanımsız neden';
+export function formatPositions(r){
+  return 'Aktif '+num(r.activeOpen??r.open)+' • Ayrı izlenen '+num(r.parked??0)+
+    ' • Ayrı izlenen maliyet '+num(r.parkedCostSol??0,6)+' SOL';
+}
+export function formatParked(rows){
+  return ['GEM Hunter V1.14 | SANAL • AYRI İZLEME',
+    'En az 5 dk geçerli satış fiyatı alınamadı. Aktif yer açıldı.',
+    'Değer 0 SOL. Satış kaydedilmedi, nakit eklenmedi. Yaklaşık 10 dk sonra tekrar kontrol edilecek.',
+    ...rows.map(r=>r.name+' • Maliyet '+num(r.cost,6)+' SOL • '+r.mint)].join('\n');
+}
 export function formatPaperReport(r,kind='hourly'){
   const title={hourly:'📊 GEM HUNTER | SAATLİK RAPOR',stopped:'⏸ GEM HUNTER | TEST DURDURULDU',finished:'🏁 GEM HUNTER | 7 GÜNLÜK TEST SONU'}[kind]??'📊 GEM HUNTER | RAPOR';
   const delta=Number.isFinite(r.markedEquityUsd)&&Number.isFinite(r.startingUsd)?r.markedEquityUsd-r.startingUsd:NaN;
@@ -50,7 +61,7 @@ export function formatPaperReport(r,kind='hourly'){
   const lines=[title,'🧪 SANAL TEST — gerçek işlem yok',`Başlangıç: ${date(r.startedAt)} (Türkiye saati)`,`Geçen süre: ${duration(r.elapsedHours)} / 7 gün`,'',
     '💰 SANAL PORTFÖY',`Başlangıç: ${num(r.startingUsd,2)} $`, `Güncel tahmini değer: ${num(r.markedEquityUsd,2)} $`,
     `Dolar bazında toplam değişim: ${signed(delta)} $`, `SOL bazında toplam değişim: %${signed(r.solReturn*100)}`,`Gerçekleşmiş sanal kâr/zarar: ${signed(r.realizedPnlSol,6)} SOL`,`Tahmini işlem masrafı: ${num(r.feesSol,6)} SOL`,
-    '', '📈 İŞLEMLER (test toplamı)',`Alım: ${num(r.buyCount)} | Tam satış: ${num(r.fullSales)} | Kısmi satış: ${num(r.partialSales)}`,`Açık pozisyon: ${num(r.open)}`,`Kârlı çıkış: ${num(r.winningLegs)} / ${num(r.exitLegs)}`,`En büyük düşüş (SOL): %${num(r.maxDrawdown*100,2)}`,
+    '', '📈 İŞLEMLER (test toplamı)',`Alım: ${num(r.buyCount)} | Tam satış: ${num(r.fullSales)} | Kısmi satış: ${num(r.partialSales)}`,`Açık pozisyon: ${num(r.open)}`,formatPositions(r),`Kârlı çıkış: ${num(r.winningLegs)} / ${num(r.exitLegs)}`,`En büyük düşüş (SOL): %${num(r.maxDrawdown*100,2)}`,
     '', '🔎 PİYASA VE RİSK',`Doğrulanmış veri örneği: ${num(r.verifiedSnapshots)} (aynı coin tekrar incelenebilir)`,`Reddedilen karar: ${num(rejectTotal)}`];
   for(const [reason,count] of rejected.slice(0,8))lines.push(`• ${label(reason)}: ${num(count)}`);
   if(rejected.length>8)lines.push(`• Diğer nedenler: ${num(rejected.slice(8).reduce((s,[,v])=>s+v,0))}`);
@@ -105,8 +116,8 @@ export function formatCapWindow(w,historical=false){
 }
 
 export function formatLab(lab){
-  if(!lab)return 'V1.13 ilk yeni gözlemi bekliyor.';
-  const lines=['GEM Hunter V1.13 | Sanal karşılaştırma',date(lab.startedAt)+' itibarıyla • Her hesap 1.000 $',
+  if(!lab)return 'V1.14 ilk yeni gözlemi bekliyor.';
+  const lines=['GEM Hunter V1.14 | Sanal karşılaştırma',date(lab.startedAt)+' itibarıyla • Her hesap 1.000 $',
     ...(lab.filtered?['Analiz V1.10 itibarıyla • Mayhem hariç • GEM Avcısı V1.11 ile başlar']:[]),
     lab.uniqueMints+' coin • '+lab.samples+' gözlem • Uygun zaman '+lab.eligibleAge,
     'Doğrulanan dağılım '+lab.actualDistribution+' • Üst sınır kullanılan '+lab.upperBound,
@@ -114,10 +125,11 @@ export function formatLab(lab){
     'Eşleşen cüzdan işlemi '+lab.walletPairs+' • Geçmiş başarı sinyali '+lab.provenSignals];
   if(lab.capWindow)lines.push(formatCapWindow(lab.capWindow));
   const b=lab.boardCounts;
-  if(b)lines.push('V1.13 liste kontrolleri • İkisinde '+b.both+' • Dışarıda '+b.outside+' • Doğrulanamadı '+b.unavailable);
+  if(b)lines.push('V1.13 ve sonrası liste kontrolleri • İkisinde '+b.both+' • Dışarıda '+b.outside+' • Doğrulanamadı '+b.unavailable);
   for(const a of lab.arms){
     const m=a.missed;
     lines.push('',a.name+' | Alım '+a.buys+' • Tam satış '+a.fullSales+' • Kısmi '+a.partialSales,
+      formatPositions(a),
       'Açık '+a.open+' • Fiyatsız '+a.unpriced+' • Başarısız çıkış '+a.failedExitQuotes,
       'Net SOL değişimi %'+signed(100*a.solReturn)+' • En büyük düşüş %'+num(100*a.maxDrawdown,2),
       'Kapanan kâr/zarar '+signed(a.realizedPnlSol,6)+' SOL • Masraf '+num(a.feesSol,6)+' SOL',
@@ -144,7 +156,7 @@ const detailLabels={
 const translated=k=>Object.hasOwn(detailLabels,k)?detailLabels[k]:'belirsiz';
 export function formatHit(hits,social){
   const first=hits[0];
-  const lines=['GEM Hunter V1.13 | Ret sonrası fiyat hareketi',first.mint,
+  const lines=['GEM Hunter V1.14 | Ret sonrası fiyat hareketi',first.mint,
     'Gözlem '+date(first.ts)+' • Türkiye saati'];
   for(const h of hits){
     const {observed,unknown,reserve,share,measured,activityReady,comparisonReady}=h.detail;
@@ -162,7 +174,7 @@ export function formatHit(hits,social){
 }
 
 export function formatQuality(lab,rpc,skips={}){
-  const lines=['GEM Hunter V1.13 | Veri kalitesi'];
+  const lines=['GEM Hunter V1.14 | Veri kalitesi'];
   const q=lab?.quality;
   if(q){
     lines.push((lab.filtered?'V1.10 ve sonrası gözlem ':'V1.8 ve sonrası gözlem ')+q.samples+' • Genişletilen tarama '+q.expanded+' • Tamamlanan '+q.recovered,
@@ -198,7 +210,7 @@ const studyLabels={
   pastCrash:'Kurucunun önceki coininde en az %50 düşüş'
 };
 export function formatDiscovery(d,detail=false){
-  const lines=['GEM Hunter V1.13 | Erken davranış analizi'];
+  const lines=['GEM Hunter V1.14 | Erken davranış analizi'];
   if(!d?.seen)return lines.concat('İlk uygun V1.10 gözlemi bekleniyor.').join('\n');
   lines.push('İzlenen '+d.seen+' coin • MCAP hesaplanan '+d.withSupply,
     'Sonuç ölçümü • 3–6 dk içindeki ilk SOL fiyatı');

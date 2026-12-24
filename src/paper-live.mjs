@@ -3,23 +3,39 @@
 import {appendFileSync,mkdirSync,readFileSync,statSync,existsSync,openSync,closeSync,unlinkSync} from 'node:fs';
 import {join} from 'node:path';
 import {Engine,entryFloorUsd,marketCapUsd} from './engine.mjs';
-import {Boards,boardStatus} from './boards.mjs';
+import {BoardScan,Boards,boardStatus} from './boards.mjs';
 import {observeCandidate,solUsd} from './live-data.mjs';
 import {pubkey,decode58,RpcReader} from './forensics.mjs';
 import {collectContext,ContextBook} from './context.mjs';
 import {RpcStats} from './quality.mjs';
 import {Lab} from './lab.mjs';
 import {checkSocial,SocialBook} from './social-links.mjs';
-import {formatCapWindow,formatPreview,formatSocial,formatSocialRow,formatDiscovery,formatQuality,formatHit,formatLab,formatPaperReport,formatPaperTrade} from './report-tr.mjs';
+import {formatParked,formatPositions,formatCapWindow,formatPreview,formatSocial,formatSocialRow,formatDiscovery,formatQuality,formatHit,formatLab,formatPaperReport,formatPaperTrade} from './report-tr.mjs';
 const cap=160*1024*1024,period=7*86400000;
 export const pilotConfig=referenceSolUsd=>({startingUsd:1000,referenceSolUsd,maxOpen:2,maxQuoteAgeMs:30000});
+const ledgers=(engine,lab)=>[engine,...(lab?.arms??[]).map(a=>a.engine)];
+export function parkDue(engine,lab,ts){
+  return ledgers(engine,lab).flatMap(e=>e.parkDue(ts).map(p=>({...p,name:e.c.name??'İlk pilot'})));
+}
+// Coalesce shared mints. A holding active in another account keeps its
+// normal coverage. Parked-only mints consume no ticks between retries.
+export function heldSchedule(engine,lab,now){
+  const regular=new Set(),due=new Map();
+  for(const e of ledgers(engine,lab))for(const [mint,p] of e.positions){
+    if(!p.parkedAt)regular.add(mint);
+    else if(p.retryAt<=now)due.set(mint,Math.min(due.get(mint)??Infinity,p.retryAt));
+  }
+  for(const m of regular)due.delete(m);
+  return {regular:[...regular],due:[...due.keys()].sort((a,b)=>due.get(a)-due.get(b))};
+}
 export function restoreJournal(rows,{historical=false}={}){
   const header=rows[0];
   if(header?.type!=='session'||header.version!==1||header.mode!=='live-paper'||!Number.isFinite(header.startedAt)||
     !(header.referenceSolUsd>0))throw Error('Invalid paper journal header; do not reset');
   const engine=new Engine(pilotConfig(header.referenceSolUsd)),context=new ContextBook(),candidates=new Map(),markers=new Map();
   const socials=new SocialBook();
-  let snapshots=0,contexts=0,ended=false,lab=null,filtered=false,hunterEra=false,capEra=false,boardEra=false;
+  const summary={scans:0,queued:0,samples:0,both:0,last:null,buys:{}};
+  let snapshots=0,contexts=0,ended=false,lab=null,filtered=false,hunterEra=false,capEra=false,boardEra=false,recoveryEra=false;
   for(const r of rows.slice(1)){
     if(ended)throw Error("Unexpected record after session end");
     if(r.type==='window-end'){ended=true;continue;}
@@ -29,33 +45,54 @@ export function restoreJournal(rows,{historical=false}={}){
       continue;
     }
     if(r.type==='context'){if(!context.add(r.record))throw Error('Invalid context journal');contexts++;continue;}
+    if(r.type==='paper-board-scan'){
+      if(!Number.isSafeInteger(r.ts)||r.ts<header.startedAt||
+        ![r.common,r.shortlist,r.queued].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=150)||
+        r.queued>r.shortlist||r.shortlist>r.common)throw Error('Invalid board scan');
+      recoveryEra=true;summary.scans++;summary.queued+=r.queued;summary.last=r;
+      continue;
+    }
+    if(r.type==='paper-park'){
+      if(!Number.isSafeInteger(r.ts)||r.ts<engine.lastTs||!parkDue(engine,lab,r.ts).length)
+        throw Error('Invalid V1.14 maintenance record');
+      engine.lastTs=r.ts;recoveryEra=true;continue;
+    }
     if(r.type==='unpriced'){engine.markUnavailable(r.mint,r.ts);lab?.missing(r.mint,r.ts);continue;}
     if(r.type!=='snapshot'||r.snapshot?.source!=='observed-snapshot'||r.candidate?.mint!==r.snapshot.mint||
       r.marker?.ts!==r.snapshot.ts)throw Error('Invalid paper journal record');
     const s={...r.snapshot};
     if(!Number.isFinite(s.ts)||s.ts<engine.lastTs||s.ts<=(engine.seenTs.get(s.mint)??0))throw Error('Invalid journal order');
-    if(boardEra&&r.research?.version!==113)throw Error('Legacy snapshot after V1.13 boundary');
-    if(r.research?.version===113)boardEra=true;
-    if(capEra&&![112,113].includes(r.research?.version))throw Error('Legacy snapshot after V1.12 boundary');
-    if([112,113].includes(r.research?.version))capEra=true;
-    if(hunterEra&&![111,112,113].includes(r.research?.version))throw Error('Legacy snapshot after V1.11 boundary');
-    if([111,112,113].includes(r.research?.version))hunterEra=true;
-    if([110,111,112,113].includes(r.research?.version)){
+    if(recoveryEra&&r.research?.version!==114)throw Error('Legacy snapshot after V1.14 boundary');
+    if(r.research?.version===114)recoveryEra=true;
+    if(boardEra&&![113,114].includes(r.research?.version))throw Error('Legacy snapshot after V1.13 boundary');
+    if([113,114].includes(r.research?.version))boardEra=true;
+    if(capEra&&![112,113,114].includes(r.research?.version))throw Error('Legacy snapshot after V1.12 boundary');
+    if([112,113,114].includes(r.research?.version))capEra=true;
+    if(hunterEra&&![111,112,113,114].includes(r.research?.version))throw Error('Legacy snapshot after V1.11 boundary');
+    if([111,112,113,114].includes(r.research?.version))hunterEra=true;
+    if([110,111,112,113,114].includes(r.research?.version)){
       if(typeof s.mayhem!=='boolean')throw Error('Missing verified curve mode');
       filtered=true;
     }else if(filtered)throw Error('Legacy snapshot after V1.10 boundary');
-    if([17,18,19,110,111,112,113].includes(r.research?.version)||historical){
+    if([17,18,19,110,111,112,113,114].includes(r.research?.version)||historical){
       lab??=new Lab(historical?header.referenceSolUsd:s.solUsd,historical?header.startedAt:s.ts);
-      lab.observe(s,r.research,context.at(s.mint,s.ts,s.source).riskBlock===true);
+      const ds=lab.observe(s,r.research,context.at(s.mint,s.ts,s.source).riskBlock===true);
+      if(r.research?.version===114){
+        summary.samples++;
+        if(boardStatus(r.research.boards,s.mint,s.ts)==='both')summary.both++;
+        for(const d of ds)if(d.action==='buy')summary.buys[d.name]=(summary.buys[d.name]??0)+1;
+      }
     }else if(lab)throw Error('Missing V1.10 data after upgrade');
     s.contextRiskBlock=context.at(s.mint,s.ts,s.source).riskBlock===true||(!engine.positions.has(s.mint)&&s.ageMs>600000);
-    engine.onSnapshot(s,r.research);candidates.set(s.mint,r.candidate);markers.set(s.mint,r.marker);snapshots++;
+    const result=engine.onSnapshot(s,r.research);
+    if(r.research?.version===114&&result.action==='buy')summary.buys.Pilot=(summary.buys.Pilot??0)+1;
+    candidates.set(s.mint,r.candidate);markers.set(s.mint,r.marker);snapshots++;
   }
-  return {header,engine,context,candidates,markers,snapshots,contexts,ended,lab,socials};
+  return {header,engine,context,candidates,markers,snapshots,contexts,ended,lab,socials,summary};
 }
 // Separate, read-only replay. Do not backfill the new account on startup.
 export function previewHunter(rows){
-  const end=rows.findIndex(r=>r.type==='snapshot'&&[111,112,113].includes(r.research?.version));
+  const end=rows.findIndex(r=>r.type==='snapshot'&&[111,112,113,114].includes(r.research?.version));
   const past=rows.slice(0,end<0?rows.length:end).map(r=>
     r.type==='snapshot'&&r.research?.version===110?{...r,research:{...r.research,version:111}}:r);
   return restoreJournal(past).lab?.report().arms.find(a=>a.trial);
@@ -73,16 +110,36 @@ async function notify(message){
 }
 function validSig(s){try{return typeof s==='string'&&s.length<=88&&decode58(s).length===64;}catch{return false;}}
 export class CandidateQueue{
-  constructor(capacity=3){this.turn=0;this.priority=new Map();this.capacity=capacity;this.later=new Map();this.pending=new Map();this.seen=new Set();}
+  constructor(capacity=3){this.direct=new Map();this.stream=new Map();this.turn=0;this.priority=new Map();this.capacity=capacity;this.later=new Map();this.pending=new Map();this.seen=new Set();}
   offer(e,now){
     if(e?.txType!=='create'||!pubkey(e.mint)||!validSig(e.signature)||this.seen.has(e.mint))return false;
     this.seen.add(e.mint);if(this.seen.size>10000)this.seen.delete(this.seen.values().next().value);
-    if(this.pending.size>=this.capacity)return false;
+    this.stream.set(e.mint,{signature:e.signature,receivedAt:now});
+    if(this.stream.size>10000)this.stream.delete(this.stream.keys().next().value);
+    if(this.direct.has(e.mint)||this.pending.size>=this.capacity)return false;
     this.pending.set(e.mint,{mint:e.mint,signature:e.signature,receivedAt:now});return true;
+  }
+  offerBoard({entries,expiresAt},now,held,known){
+    this.direct.clear();
+    if(expiresAt<=now)return 0;
+    for(const {mint} of entries){
+      if(!pubkey(mint)||held.has(mint))continue;
+      const old=known.get(mint);
+      if(old?.createdAt&&now-old.createdAt>600000)continue;
+      const event=this.stream.get(mint);
+      const signature=event&&now-event.receivedAt<=600000?event.signature:undefined;
+      for(const queue of [this.priority,this.pending,this.later])queue.delete(mint);
+      this.direct.set(mint,{mint,signature,receivedAt:now,...old,fromBoard:true,expiresAt});
+    }
+    return this.direct.size;
   }
   // Short rotations reserve time for fresh price comparisons, discovery
   // and delayed reviews. Open positions keep their outer planTick priority.
   next(now){
+    for(const [mint,c] of this.direct){
+      this.direct.delete(mint);
+      if(c.expiresAt>now)return c;
+    }
     const rotation=[this.priority,this.pending,this.priority,this.later];
     for(let i=0;i<4;i++){
       const queue=rotation[this.turn++%4];
@@ -96,7 +153,7 @@ export class CandidateQueue{
     return null;
   }
   requeue(c,now){
-    if(now-c.receivedAt>600000)return;
+    if(now-c.receivedAt>600000||this.direct.has(c.mint))return;
     if(c.priority){
       if(this.priority.size<Math.min(4,this.capacity)){
         this.priority.set(c.mint,c);
@@ -162,9 +219,10 @@ async function run(){
   if(process.argv.includes('--check')){
     console.log(JSON.stringify({mode:'LIVE PAPER ONLY',journalExists:existsSync(path),telegramConfigured:!!(process.env.TELEGRAM_BOT_TOKEN&&process.env.TELEGRAM_CHAT_ID),paidApis:false}));return;
   }
+  const brief=process.argv.includes('--brief');
   const status=process.argv.includes('--status');
   const preview=process.argv.includes('--hunter-preview');
-  if(status||preview||process.argv.includes('--cap-coverage')||process.argv.includes('--compare')||process.argv.includes('--validate')){
+  if(brief||status||preview||process.argv.includes('--cap-coverage')||process.argv.includes('--compare')||process.argv.includes('--validate')){
     if(statSync(path).size>cap)throw Error('Journal exceeds limit');
     const raw=readFileSync(path,'utf8');
     const end=raw.lastIndexOf('\n');
@@ -173,7 +231,7 @@ async function run(){
     if(preview){console.log(formatPreview(previewHunter(rows)));return;}
     const state=restoreJournal(rows,{historical:process.argv.includes('--compare')});
     state.lab?.standardOnly();
-    console.log('V1.13 • Kayıt sayısı',state.snapshots,'• İlk oturum',new Date(state.header.startedAt).toISOString());
+    console.log('V1.14 • Kayıt sayısı',state.snapshots,'• İlk oturum',new Date(state.header.startedAt).toISOString());
     if(process.argv.includes('--cap-coverage')&&state.lab){
       console.log(formatCapWindow(state.lab.capReport(111),true));
     }
@@ -182,7 +240,17 @@ async function run(){
       console.log(formatLab(state.lab.report()));
       console.log(formatDiscovery(state.lab.report().discovery,true));
     }
-    if(status){
+    if(brief||status){
+      const z=state.summary;
+      console.log('V1.14 • SANAL • Başarılı tarama '+z.scans+' • Liste kuyruğuna eklenen '+z.queued+' • İstek '+boards.calls+'/1200');
+      if(z.last)console.log('Son tarama '+new Date(z.last.ts).toLocaleString('tr-TR',{timeZone:'Europe/Istanbul'})+' TSİ • Ortak '+z.last.common+' • Ön seçim '+z.last.shortlist+' • Eklenen '+z.last.queued);
+      console.log('V1.14 gözlem '+z.samples+' • İki liste doğrulanan gözlem '+z.both);
+      for(const e of ledgers(state.engine,state.lab)){
+        const name=e.c.name??'Pilot';
+        console.log(name+' • V1.14 alım '+(z.buys[name]??0)+' • '+formatPositions(e.report())+
+          (e.halted||e.dailyHalt?' • Zarar limiti etkin':''));
+      }
+      if(brief)return;
       const lab=state.lab?.report();
       console.log(formatLab(lab));
       console.log(formatQuality(lab));
@@ -218,10 +286,25 @@ async function run(){
   }
   const {engine,context,candidates,markers,header,socials}=state;
   state.lab?.standardOnly();
-  let lab=state.lab,openIndex=0,backoff=0,censusAfter=0;
+  let lab=state.lab,openIndex=0,backoff=0,censusAfter=0,lastWasRetry=false;
   const rpc=new RpcStats(),skipReasons={};
   const active=()=>new Set([...engine.positions.keys(),...(lab?.open()??[])]);
   const q=new CandidateQueue(6),lastContext=new Map();let stopped=false,busy=false,socket,reconnect,interval,health,events=0,skips=0,snapshots=state.snapshots,contexts=state.contexts,lastPriceAt=price?Date.now():0,turn=0,networkErrors=0,contextBusy=false;
+  const scan=new BoardScan(boards,header.startedAt+period,info=>{
+    if(stopped||Date.now()-header.startedAt>=period)return 0;
+    const queued=q.offerBoard(info,Date.now(),active(),candidates);
+    const row={type:'paper-board-scan',ts:Date.now(),common:info.both,shortlist:info.entries.length,queued};
+    append(row);console.log(JSON.stringify(row));
+    return queued;
+  });
+  function maintain(){
+    const ts=Date.now(),moved=parkDue(engine,lab,ts);
+    if(!moved.length)return;
+    append({type:'paper-park',ts});
+    engine.lastTs=ts;
+    console.log(JSON.stringify({type:'paper-park',ts,moved}));
+    void notify(formatParked(moved));
+  }
   function append(r){
     const line=JSON.stringify(r)+'\n';
     if(statSync(path).size+Buffer.byteLength(line)>cap)throw Error('Journal limit reached; stop without overwriting');
@@ -230,7 +313,7 @@ async function run(){
   function report(){
     const now=Date.now(),fullSales=engine.closed.filter(t=>!t.partial).length;return {...engine.report(),comparison:lab?.report(),socials:socials.report(),rpc:rpc.report(),skipReasons:{...skipReasons},mode:'LIVE PAPER pilot — actual trades disabled',startedAt:new Date(header.startedAt).toISOString(),
       startingUsd:engine.c.startingUsd,buyCount:fullSales+engine.positions.size,fullSales,partialSales:engine.closed.length-fullSales,
-      elapsedHours:(now-header.startedAt)/3600000,windowEnded:now-header.startedAt>=period,acceptedCreations:events,queued:q.pending.size+q.later.size+q.priority.size,
+      elapsedHours:(now-header.startedAt)/3600000,windowEnded:now-header.startedAt>=period,acceptedCreations:events,queued:q.pending.size+q.later.size+q.priority.size+q.direct.size,boardScan:{...scan.stats},
       verifiedSnapshots:snapshots,contextReports:contexts,skips,networkErrors,websocketConnected:socket?.readyState===WebSocket.OPEN};
   }
   function markMissing(mint,ts){
@@ -240,7 +323,9 @@ async function run(){
   }
   async function sendReport(r,kind){
     await notify('İlk pilot hesabı\n'+formatPaperReport(r,kind)+'\n\n'+formatLab(r.comparison)+
-      '\nPumpFomo • '+boards.status+' • İstek '+boards.calls+'/1200');
+      '\nPumpFomo • '+boards.status+' • İstek '+boards.calls+'/1200'+
+      '\nDoğrudan tarama • Son başlatmadan beri '+r.boardScan.scans+' başarılı • '+r.boardScan.errors+' başarısız • Kuyruğa eklenen '+r.boardScan.queued+
+      '\nSon başarılı tarama • Ortak '+r.boardScan.common+' • Ön seçim '+r.boardScan.shortlist);
     if(kind!=='stopped'){
       await notify(formatQuality(r.comparison,r.rpc,r.skipReasons)+'\n\n'+formatSocial(r.socials));
       if(r.comparison?.discovery.seen)await notify(formatDiscovery(r.comparison.discovery));
@@ -296,23 +381,35 @@ async function run(){
     }catch{networkErrors++;}
     finally{contextBusy=false;}
   }
+  function scanError(){
+    if(stopped)return;
+    console.error('Liste taraması kaydedilemedi. Günlük dosyasını kontrol edin.');
+    stop();
+  }
   async function tick(){
     if(stopped||busy)return;
     if(Date.now()-header.startedAt>=period||state.ended){finishWindow();return;}
     busy=true;
     try{
-      expire();
+      expire();maintain();
+      // A board refresh runs independently of the exit path.
+      void scan.refresh().catch(scanError);
       if(Date.now()-lastPriceAt>=60000){const p=await solUsd();if(p){price=p;lastPriceAt=Date.now();}}
       if(stopped)return;
+      if(Date.now()-header.startedAt>=period){finishWindow();return;}
+      const {regular,due}=heldSchedule(engine,lab,Date.now());
       if(!price||Date.now()-lastPriceAt>120000){
-        for(const mint of active())markMissing(mint,Date.now());
+        for(const mint of [...regular,...due])markMissing(mint,Date.now());
         return;
       }
       if(backoff>Date.now())return;
-      const pick=planTick([...active()],q,turn++,openIndex,Date.now());
+      // Alternate overdue recovery work with normal ticks when busy.
+      const retry=due.length>0&&!lastWasRetry;
+      const pick=retry?{mint:due[0],index:openIndex}:planTick(regular,q,turn++,openIndex,Date.now());
+      lastWasRetry=retry;
       openIndex=pick.index;
       const c=pick.candidate??candidates.get(pick.mint);
-      if(!c)return;
+      if(!c){if(pick.mint)markMissing(pick.mint,Date.now());return;}
       const reader=new RpcReader({maxCalls:36,delayMs:350,stats:rpc});
       const census=Date.now()>=censusAfter;
       const live=await observeCandidate(c,price,markers.get(c.mint),{reader,limit:16,census,held:active().has(c.mint)});
@@ -323,6 +420,7 @@ async function run(){
       if(reader.stopped)backoff=Date.now()+60000;
       if(Date.now()-lastPriceAt>120000)return;
       if(live.status==='mayhem-excluded'){
+        q.direct.delete(c.mint);
         skipReasons[live.status]=(skipReasons[live.status]??0)+1;
         candidates.delete(c.mint);markers.delete(c.mint);
         console.log(JSON.stringify({type:'paper-exclusion',mint:c.mint,reason:live.status}));
@@ -330,16 +428,18 @@ async function run(){
       }
       if(live.candidate)candidates.set(c.mint,live.candidate);
       if(live.status!=='snapshot'){
+        q.direct.delete(c.mint);
         skipReasons[live.status]=(skipReasons[live.status]??0)+1;
         skips++;console.log(JSON.stringify({type:'paper-observation-skip',mint:c.mint,reason:live.status}));if(active().has(c.mint))markMissing(c.mint,Date.now());
-        else if((c.failures??0)<2)q.requeue({...(live.candidate??c),failures:(c.failures??0)+1},Date.now());
+        else if(live.status!=='outside-entry-window'&&(c.failures??0)<2)q.requeue({...(live.candidate??c),failures:(c.failures??0)+1},Date.now());
         return;
       }
       const s=live.snapshot;
       s.latencyMs=Math.max(s.latencyMs,s.ts-s.quoteTs);
-      await screenBoards(live,boards,active().has(s.mint),context.at(s.mint,s.ts,s.source).riskBlock===true);
+      await screenBoards(live,scan,active().has(s.mint),context.at(s.mint,s.ts,s.source).riskBlock===true);
       if(stopped||Date.now()-lastPriceAt>120000)return;
       if(Date.now()-header.startedAt>=period){finishWindow();return;}
+      q.direct.delete(c.mint);
       const blocked=context.at(s.mint,s.ts,s.source).riskBlock===true;
       s.contextRiskBlock=blocked||(!engine.positions.has(s.mint)&&s.ageMs>600000);
       append({type:'snapshot',snapshot:s,candidate:live.candidate,marker:live.marker,research:live.research});
@@ -349,7 +449,7 @@ async function run(){
       if(live.research.boardStatus==='both')void reviewSocial(s.mint,live.candidate.metadataUri);
       if(hits.length)void notify(formatHit(hits,socials.records.get(s.mint)));
       const trades=decisions.filter(d=>['buy','sell','partial'].includes(d.action));
-      if(trades.length)void notify(trades.map(d=>'V1.13 '+d.name+'\n'+formatPaperTrade(s.mint,d)+'\n'+formatSocialRow(socials.records.get(s.mint))).join('\n\n'));
+      if(trades.length)void notify(trades.map(d=>'V1.14 '+d.name+'\n'+formatPaperTrade(s.mint,d)+'\n'+formatSocialRow(socials.records.get(s.mint))).join('\n\n'));
       console.log(JSON.stringify({type:'paper-comparison',mint:s.mint,ts:s.ts,decisions}));
       markers.set(s.mint,live.marker);snapshots++;
       const result=engine.onSnapshot(s,live.research);console.log(JSON.stringify({type:'paper-decision',mint:s.mint,ts:s.ts,...result,activityComplete:live.activityComplete}));
@@ -372,11 +472,11 @@ async function run(){
       if(positions.some(p=>!p.unpriced&&now-p.markTs>120000))markMissing(mint,now);
     }
   }
-  if(!state.ended&&Date.now()-header.startedAt<period)expire();
-  console.log('GEM Hunter V1.13 | SANAL TEST');console.log(JSON.stringify(report()));
+  if(!state.ended&&Date.now()-header.startedAt<period){expire();maintain();}
+  console.log('GEM Hunter V1.14 | SANAL TEST');console.log(JSON.stringify(report()));
   if(Date.now()-header.startedAt>=period||state.ended){finishWindow();return;}
   process.once('SIGTERM',stop);process.once('SIGINT',stop);
-  connect();interval=setInterval(()=>void tick(),12000);
+  connect();void scan.refresh().catch(scanError);interval=setInterval(()=>void tick(),12000);
   health=setInterval(()=>{const r=report();console.log(JSON.stringify(r));void sendReport(r);},3600000);
 }
 if(process.argv[1]&&import.meta.url===new URL('file://'+process.argv[1]).href)await run();
