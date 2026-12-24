@@ -1,8 +1,16 @@
-# GEM Hunter V1.17 | Bağımsız fiyat takibi
+# GEM Hunter V1.18 | GEM Avcısı çıkış kuralı
 
 Yalnızca simülasyon çalışır. Program emir göndermez, özel anahtar istemez ve ücretli veri akışı açmaz. Güncelleme mevcut yedi günlük pilotun başlangıç ve bitiş tarihlerini, bakiyelerini ve işlem geçmişini korur.
 
-## V1.17 giriş kuralları
+## GEM Avcısı ne zaman satar?
+
+Alımdan 10 dakika sonra, geçerli satış fiyatı bulunan her gözlemde son 60 saniyenin doğrulanmış alım ve satımlarına bakılır. **Toplam işlem sayısı 5’ten az ve toplam hacim 1 SOL’den düşükse** kalan pozisyon sanal olarak kapatılır. Bunlar deneme eşikleridir. Hacim alım ve satım tutarlarının toplamıdır. Aynı cüzdanın farklı işlemleri ayrı sayılır.
+
+Örneğin 4 işlem ve 0,8 SOL hacim bu çıkışı tetikler. 5 işlem veya 1 SOL hacim varsa izleme sürer. Eksik geçmiş sıfır işlem sayılmaz. Geçerli bir gözlem gelene kadar bu kural satış başlatmaz. Tarama aralığı ve veri gecikmesi nedeniyle kontrol tam 10. dakikaya denk gelmeyebilir. Düşük hareket nedeniyle satışta Telegram mesajı süreyi, işlem sayısını ve hacmi gösterir.
+
+Risk, zarar, takip eden stop ve kâr alma kuralları ilk andan itibaren çalışır. Diğer sanal hesaplar değişmez. V1.17 ve önceki kayıtlar eski kuralla okunur. Güncelleme sırasında açık olan GEM Avcısı pozisyonları ilk V1.18 gözleminden itibaren yeni kuralı kullanır. Süre ilk alımdan hesaplanır.
+
+## V1.18 giriş kuralları
 
 Beş sanal hesap için **Hareketliler veya Popülerler listelerinden en az birinde görünmek yeterli**. İki listede de görünen aynı Solana adresi tarama başına bir kez kuyruğa girer. Listelerden birinin bile güncel verisi alınamadığında, eksik veriyi üyelik kanıtı saymamak için yeni sanal alımlar durur. V1.13–V1.15 kayıtlarında iki listeye birlikte girme şartı korunur.
 
@@ -18,15 +26,15 @@ Listeden gelen adaylarda giriş yaşına ulaşmış coinler arasında 10–20 bi
 
 Bot V1.16 ile listelerden herhangi birinde tamamlanmış işareti taşıyan adresleri günlüğe kaydeder. Bir adres ilk kez bu şekilde görüldüğünde daha önce kaydedilen taze, Mayhem dışı, açık eğri gözlemleriyle eşleştirilir. 10–20 bin $ aralığında görülenler ve o aralıkta GEM Avcısı tarafından alınanlar ayrı sayılır. Alınmayanlarda liste dışı ve teyitsiz retler örtüşebilir. Bu, tüm piyasanın tarandığını veya kazanç elde edilebileceğini göstermez. V1.14 liste taramalarında tamamlanan adresler saklanmadığı için eski taramaların eşleşmesi geriye dönük kurulamaz.
 
-## V1.16 kullanıyorsanız
+## V1.17 kullanıyorsanız
 
 Çalışan pilotun sunucusunda tek komut yeterli.
 
 ```sh
-cd ~/gem-hunter-v1 && git pull --ff-only origin main && sh upgrade-v117.sh
+cd ~/gem-hunter-v1 && git pull --ff-only origin main && sh upgrade-v118.sh
 ```
 
-Geçerli biçimde kayıtlı PumpFomo anahtarı korunur. Başlangıçta otomatik kısa rapor alınır. Sonradan tekrar görmek için `docker exec gem-hunter-v1-gem-hunter-1 npm run paper:brief` çalıştırın. Rapor dosyadan okunur. Tarama ve alım sayıları V1.17 dönemine, pozisyonlar tüm döneme aittir. Bir adres farklı taramalarda tekrar sayılabilir. İlk tarama henüz bitmemiş olabilir.
+Geçerli biçimde kayıtlı PumpFomo anahtarı korunur. Başlangıçta otomatik kısa rapor alınır. Sonradan tekrar görmek için `docker exec gem-hunter-v1-gem-hunter-1 npm run paper:brief` çalıştırın. Rapor dosyadan okunur. Tarama ve alım sayıları V1.18 dönemine, pozisyonlar tüm döneme aittir. Bir adres farklı taramalarda tekrar sayılabilir. İlk tarama henüz bitmemiş olabilir.
 
 ### Ön seçimden sonra fiyatlar nasıl hareket etti?
 
@@ -67,9 +75,9 @@ Beş hesapta da geçerli bir tam satış fiyatının ilk alınamadığı andan i
 
 1. [PumpFomo](https://pumpfomo.com/signin) üzerinden Telegram ile giriş yapın. Ücretsiz planda kalın. Cüzdan, para yatırma veya abonelik gerekmez.
 2. Panelde yeni bir API anahtarı oluşturun. Yalnızca `read:pump` yetkisini seçin. Anahtarı güvenle saklayın, sohbet veya ekran görüntüsünde paylaşmayın. [Anahtar bilgileri](https://pumpfomo.com/docs/account-keys-create)
-3. Çalışan pilotun sunucusunda `cd ~/gem-hunter-v1 && git pull --ff-only origin main && sh upgrade-v117.sh` çalıştırın.
+3. Çalışan pilotun sunucusunda `cd ~/gem-hunter-v1 && git pull --ff-only origin main && sh upgrade-v118.sh` çalıştırın.
 4. Terminal anahtarı istediğinde yapıştırıp Enter tuşuna basın. Girdi görünmez. Değer sunucudaki `.env` dosyasında kalır. Boş Enter mevcut ayarı korur. Geçersiz biçimde yükseltme başlamaz.
-5. `Listeler okundu` ve ardından `V1.17 açıldı` satırlarını kontrol edin. Görülen ortak sayı, o andaki iki listede de bulunan Solana Pump adreslerinin sayısıdır. Sıfır olabilir. Liste isteği başarısız olsa bile V1.17 kurulabilir. Listeler doğrulanamazsa yeni sanal alım olmaz. Anahtarı değiştirmek için proje klasöründe `sh upgrade-v117.sh --key` çalıştırılabilir.
+5. `Listeler okundu` ve ardından `V1.18 açıldı` satırlarını kontrol edin. Görülen ortak sayı, o andaki iki listede de bulunan Solana Pump adreslerinin sayısıdır. Sıfır olabilir. Liste isteği başarısız olsa bile V1.18 kurulabilir. Listeler doğrulanamazsa yeni sanal alım olmaz. Anahtarı değiştirmek için proje klasöründe `sh upgrade-v118.sh --key` çalıştırılabilir.
 
 Beş sanal hesapta alım için Solana mint adresi Hareketliler (Movers) veya Popülerler (Trending) listelerinden en az birinde bulunmalıdır. [Pump.fun Explore](https://pump.fun/explore) verisi için [bağımsız PumpFomo liste servisi](https://pumpfomo.com/docs/pump-board) kullanılır. Bot, PumpPortal yeni coin örneklemesine ek olarak iki listedeki benzersiz adresleri öncelikli kuyruğa alır. Listede mezun olmuş veya bir saatten eski görünen adresleri atlar. Liste yaşı ve piyasa değeri ön seçim içindir. Akıştan imza alınamadıysa en fazla iki sayfa Solana işlem imzası taranır. Oluşturma işlemi, Pump programı ve adres doğrulanamazsa adayla işlem yapılmaz. 1–60 dakika aralığı, 11.000 $ MCAP, Mayhem ve mevcut risk kuralları korunur. Bu şartların birleşimi hiç alım üretmeyebilir.
 
@@ -92,7 +100,7 @@ Yeni hesap, modunun standart olduğu doğrulanmış ilk V1.11 veya sonraki sür�
 - **Giriş** için en az 0,25 SOL gerçek rezerv gerekir. Coin 1–60 dakika yaşında olmalıdır. Her coin için tek sanal alım, alım başına 10 $ artı sabit giderler ve aynı anda en fazla iki aktif pozisyon sınırı vardır. Puan eşiği ve fiyatın %30 yükseleceği senaryoya dayalı koşul bu hesapta kullanılmaz. Sosyal medya bilgisi giriş şartı değildir. V1.12 ile bu hesapta da 11.000 $ alt sınırı geçerlidir.
 - **Eksik kanıt** kabul edildiğinde alım işaretlenir. Eksik işlem geçmişinde kurucu satışı ve olumsuz akış gözden kaçabilir. Yalnızca ilk karşılaştırmada hareket bilinmiyorsa maliyet hesabı için %2 varsayılır. Süresi dolmuş kıyas ve çıkışlar için bu varsayım kullanılmaz. Yeni satış fiyatı hesaplanamazsa pozisyon açık ve fiyatsız kalır, değeri sıfır sayılır.
 - **Korunan kontroller** arasında Mayhem ve belirsiz modun elenmesi, yetkiler, gözlenen kurucu satışı ve olumsuz akış, ilk 10 payı veya üst sınırı için %49 sınırı, taze veri, bağlam riski, zarar limitleri ve işlem başına %7 kayma tavanı bulunur. Alımdan hemen sonra satış hem güncel hem de alımla değişecek rezervlerde hesaplanır. İki tahminden birinde satış yapılamazsa veya masraflar dahil tahmini kayıp %15'i aşarsa alım yapılmaz. Bu kontrol sonraki satışın gerçekleşmesini garanti etmez.
-- **Çıkış** için mevcut risk, zarar, takip ve kâr kuralları çalışır. Üç dakika dolduğunda ilk geçerli satış fiyatında kalan pozisyon için çıkış denenir. Sonraki fiyatlar gözlenen rezervlere dayanır. Sanal alımın eklediği SOL sonraki ölçümlere taşınmaz.
+- **Çıkış** için mevcut risk, zarar, takip ve kâr kuralları çalışır. Alımdan 10 dakika sonra düşük işlem sayısı ve hacim de birlikte değerlendirilir. Sonraki fiyatlar gözlenen rezervlere dayanır. Sanal alımın eklediği SOL sonraki ölçümlere taşınmaz.
 - **Sonuçlar** Telegram bildirimlerinde ve durum raporunda görünür. Alım anında geçmişi eksik ve tam olan gruplar ayrı gösterilir. Kârlı sayısı ve grup net sonucu yalnız tamamen kapanmış pozisyonların tüm satışlarını içerir. Toplam portföy değişimi açık pozisyonları da içerir. 10–20 bin $ piyasa değeri aralığındaki alımlar ayrıca sayılır.
 
 Eski V1.11 stratejisinin V1.10 gözlemleriyle geçmiş denemesi ayrı bir komutla yapılabilir. Bu eski denemede 11.000 $ filtresi yoktur. Bu okuma Telegram bildirimi göndermez ve pilot hesabına ya da yeni hesaba işlem eklemez. O dönemde bazı coinler sonraki dakikalarda izlenmediği için geçmiş denemesinde açık kalan pozisyonlar olabilir. Tekrar görmek için sunucuda proje dizininde `docker compose exec -T gem-hunter npm run paper:preview` çalıştırın.
@@ -111,7 +119,7 @@ Teknik kaynaklar [Pump hesap şeması](https://github.com/pump-fun/pump-public-d
 Sunucuda proje klasöründen çalıştırın.
 
 ```sh
-git pull --ff-only origin main && sh upgrade-v117.sh
+git pull --ff-only origin main && sh upgrade-v118.sh
 ```
 
 Komut imajı oluşturur, mevcut kayıtları kontrol eder ve liste erişimini sınar. Sonra pilotu kısa süre durdurur, ana dizininizde gem-hunter-backup ile başlayan özel bir klasöre günlük yedeği alır ve aynı veri biriminden yeniden başlatır. Bu sırada Telegram durdurma mesajı gelebilir. Eski ve yeni botu aynı anda açmayın. Hata olursa kayıtları, .env dosyasını ve kilidi silmeyin. Durumu kontrol etmek için aşağıdaki komutları kullanın.

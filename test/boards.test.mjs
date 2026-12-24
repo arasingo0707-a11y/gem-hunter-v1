@@ -438,9 +438,96 @@ test('V1.17 preserves V1.16 paper history and either board admission; no price s
   const next=point(3,other,{},117);next.research.boards.trending.found=false;
   const rows=[header,scan116,old,{...scan116,ts:ts+1000,version:117},next];
   const state=restoreJournal(rows);
-  assert.equal(state.current.listed,1);
+  assert.equal(state.v117.listed,1);
   assert.equal(state.v116.listed,1);
   assert.ok(accounts(state).every(e=>e.positions.has(mint)&&e.positions.has(other)));
   assert.throws(()=>restoreJournal([...rows,point(8,third,{},116)]),/V1.17/);
   assert.throws(()=>restoreJournal([...rows,{type:'sample',items:[]}]),/Invalid/);
+});
+
+function flowPoint(sec,amounts=[],version=118){
+  const trades=amounts.map((sol,i)=>({signature:'sig'+i,side:i%2?'sell':'buy',sol,
+    wallet:'w'+i,ts:ts+sec*1000-1000*i}));
+  const buys=trades.filter(t=>t.side==='buy'),sells=trades.filter(t=>t.side==='sell');
+  const total=list=>list.reduce((v,t)=>v+t.sol,0);
+  const r=point(sec,mint,{ageMs:900000+sec*1000,activity:{uniqueBuyers:buys.length,uniqueSellers:sells.length,
+    buySol:total(buys),sellSol:total(sells),momentum:0,earlyWallets:0,provenWallets:0}},version);
+  r.research.trades=trades;
+  r.research.historyIssue=null;
+  if(sec)delete r.research.boards; // Held observations skip board lookups.
+  return r;
+}
+const stepHunter=(lab,r)=>lab.observe(r.snapshot,r.research).find(d=>d.name==='GEM Avcısı');
+function openHunter(){
+  const lab=new Lab(55,ts);
+  assert.equal(stepHunter(lab,flowPoint(0)).action,'buy');
+  return lab;
+}
+test('V1.18 uses time since buy and both activity limits, with a reported full exit',()=>{
+  const lab=openHunter();
+  for(const sec of [180,599.999])assert.equal(stepHunter(lab,flowPoint(sec)).action,'hold');
+  const sale=stepHunter(lab,flowPoint(600,[.2,.2,.2,.2]));
+  assert.equal(sale.action,'sell');
+  assert.equal(sale.reason,'low activity');
+  assert.deepEqual(sale.flow,{heldMs:600000,count:4,volumeSol:.8,low:true});
+  assert.match(formatPaperTrade(mint,sale),/İşlem sayısı ve hacim düşük.*\n.*10 dk 0 sn.*4 işlem.*0,8 SOL/);
+  assert.equal(lab.hunter.engine.positions.size,0);
+});
+test('exact thresholds, combined buy and sell volume and repeated checks following minute ten',()=>{
+  const lab=openHunter();
+  for(const [sec,amounts] of [[600,[.1,.1,.1,.1,.1]],[620,[.6,.4]],[640,[1.1]],[660,[.4,.3,.2,.1]]]){
+    assert.equal(stepHunter(lab,flowPoint(sec,amounts)).action,'hold');
+  }
+  const sale=stepHunter(lab,flowPoint(680));
+  assert.equal(sale.reason,'low activity');
+  assert.equal(sale.flow.count,0);
+});
+test('missing, truncated, inconsistent or stale history cannot be used as a quiet minute',()=>{
+  const lab=openHunter();
+  for(const [i,change] of [
+    r=>{r.snapshot.activity=null;r.snapshot.risk.creatorDump=null;r.research.trades=null;},
+    r=>{r.research.historyIssue='truncated';},
+    r=>{r.research.trades=null;},
+    r=>{r.research.trades[0].ts-=61000;},
+    r=>{r.research.trades[1].signature='sig0';},
+    r=>{r.snapshot.activity.buySol=.7;}
+  ].entries()){
+    const r=flowPoint(600+i*10,[.1,.1]);change(r);
+    assert.equal(stepHunter(lab,r).action,'hold');
+    assert.equal(lab.hunter.engine.positions.get(mint).lastFlow,null);
+  }
+  const stale=flowPoint(670);stale.snapshot.quoteTs-=60000;
+  assert.equal(stepHunter(lab,stale).reason,'unverified exit');
+  const dry=flowPoint(680);dry.snapshot.realSol=0;
+  assert.equal(stepHunter(lab,dry).reason,'exit unfillable');
+  assert.equal(stepHunter(lab,flowPoint(690)).reason,'low activity');
+});
+test('risk, stop, trailing and partial exits still work before the flow check',()=>{
+  for(const [change,reason] of [[{mevRisk:true},'risk exit'],[{vSol:50},'loss threshold'],
+    [{vSol:75},'trailing exit'],[{vSol:240},'partial profit']]){
+    const lab=openHunter(),r=flowPoint(30);
+    Object.assign(r.snapshot,change);
+    assert.equal(stepHunter(lab,r).reason,reason);
+    if(reason==='partial profit'){
+      const later=flowPoint(600);later.snapshot.vSol=240;
+      assert.equal(stepHunter(lab,later).reason,'low activity');
+    }
+  }
+  const r=flowPoint(600);r.snapshot.mevRisk=true;
+  assert.equal(stepHunter(openHunter(),r).reason,'risk exit');
+});
+test('V1.18 replays old sales unchanged and carries an open timer across an upgrade',()=>{
+  const old=point(0,mint,{},117);
+  const before=restoreJournal([header,old,flowPoint(180,[],117)]);
+  assert.equal(before.lab.hunter.engine.closed[0].reason,'time exit');
+  const rows=[header,old,{...scan116,version:118,ts:ts+1000},flowPoint(180),flowPoint(600,[1])];
+  const during=restoreJournal(rows);
+  assert.equal(during.current.scans,1);
+  assert.equal(during.current.samples,2);
+  assert.equal(during.v117.listed,1);
+  assert.ok(accounts(during).every(e=>e.positions.has(mint)));
+  const after=restoreJournal([...rows,flowPoint(620)]);
+  assert.equal(after.lab.hunter.engine.closed[0].reason,'low activity');
+  assert.ok(accounts(after).filter(e=>!e.c.hunter).every(e=>e.positions.has(mint)));
+  assert.throws(()=>restoreJournal([...rows,flowPoint(620,[],117)]),/V1.18/);
 });

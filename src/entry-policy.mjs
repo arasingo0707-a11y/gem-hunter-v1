@@ -1,5 +1,5 @@
 // Policy travels with each observation so replay never re-prices prior entries.
-export const liveVersion=117;
+export const liveVersion=118;
 export const entryFloorUsd=11_000;
 export const inWatchBand=cap=>Number.isFinite(cap)&&cap>=10_000&&cap<=20_000;
 export const maxEntryAgeMs=60*60_000;

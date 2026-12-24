@@ -140,7 +140,7 @@ export class PriceWatch{
   report(bought=new Set(),details=false){
     const now=this.clock(),all=[...this.rows.values()],priced=all.filter(p=>p.values.has(0));
     const missing=(p,k)=>(k>=p.stopAt?errors[p.stop]:undefined)??errors[p.attempts.get(k)?.error]??(now>deadline(p,k)?'süre geçti':'bekliyor');
-    const lines=['V1.17 • Bağımsız fiyat takibi (SOL)',...(this.paused?[this.paused]:[]),
+    const lines=['V1.18 • Bağımsız fiyat takibi (SOL)',...(this.paused?[this.paused]:[]),
       'Farklı aday '+all.length+' • İlk fiyat '+priced.length+' • Liste eşiğinde ilk fiyat '+
       priced.filter(p=>p.eligible).length+'/'+all.filter(p=>p.eligible).length];
     const reasons=new Map();

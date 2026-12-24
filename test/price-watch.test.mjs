@@ -116,7 +116,7 @@ test('all five checkpoints use initial chain time and survive restart, report an
     assert.equal(readFileSync(path,'utf8'),data);assert.equal(readFileSync(x.w.path,'utf8'),before);
     appendFileSync(x.w.path,'{"broken":');
     const broken=x.create();assert.ok(broken.paused);
-    assert.equal(execFileSync(process.execPath,['src/paper-live.mjs','--validate'],{encoding:'utf8',env:{DATA_DIR:dir}}).includes('V1.17'),true);
+    assert.equal(execFileSync(process.execPath,['src/paper-live.mjs','--validate'],{encoding:'utf8',env:{DATA_DIR:dir}}).includes('V1.18'),true);
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 test('stale, early, late and missed targets remain unknown; later targets work, baseline stays fixed',async()=>{

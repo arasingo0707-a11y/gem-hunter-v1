@@ -72,6 +72,28 @@ function creatorRisk(s,c) {
   return flag!==false && !(c.hunter && flag==null && !s.activity);
 }
 
+// One complete rolling minute from summarizeTrades. Never add overlapping
+// samples or treat a truncated RPC response as an empty trading window.
+export const hunterExit=Object.freeze({afterMs:600_000,minTrades:5,minVolumeSol:1});
+function hunterFlow(s,research,heldMs){
+  const a=s.activity,trades=research.trades;
+  if(!a||research.historyIssue||!Array.isArray(trades)||!nonnegative(a.buySol)||!nonnegative(a.sellSol))return null;
+  const seen=new Set();
+  let buys=0,sells=0;
+  for(const t of trades){
+    if(!t?.signature||seen.has(t.signature)||!finite(t.ts)||t.ts<s.ts-60000||t.ts>s.ts||!pos(t.sol))return null;
+    seen.add(t.signature);
+    if(t.side==='buy')buys+=t.sol;
+    else if(t.side==='sell')sells+=t.sol;
+    else return null;
+  }
+  // Compare in lamports, including the exact 1 SOL boundary.
+  const lamports=sol=>Math.round(sol*1e9);
+  if(lamports(buys)!==lamports(a.buySol)||lamports(sells)!==lamports(a.sellSol))return null;
+  const volumeSol=(lamports(buys)+lamports(sells))/1e9;
+  return {heldMs,count:trades.length,volumeSol,low:trades.length<hunterExit.minTrades&&volumeSol<hunterExit.minVolumeSol};
+}
+
 export function entryRisk(s,c) {
   if((c.hunter||Object.hasOwn(s,'mayhem'))&&s.mayhem!==false)return 'mayhem or unknown mode';
   if(c.hunter&&s.source!=='observed-snapshot')return 'unverified source';
@@ -180,13 +202,17 @@ export class Engine {
       p.peakRatio=Math.max(p.peakRatio,ratio);
       const strong=score(s)>=80 && s.mevRisk===false && entryRisk(s,policy)===null;
       const trail=strong?.30:.18;
+      const heldMs=s.ts-p.opened;
+      const adaptive=this.c.hunter && research?.version>=118;
+      if(adaptive&&heldMs>=hunterExit.afterMs)p.lastFlow=hunterFlow(s,research,heldMs);
       let reason='',fraction=1;
       const remainingCap=p.cost;
       if(p.parkedAt)reason='recovered exit';
       else if(s.mayhem===true||this.halted||this.dailyHalt||flowRisk(s,this.c)||creatorRisk(s,this.c)||s.risk?.mintAuthorityDisabled!==true||s.risk?.freezeAuthorityDisabled!==true||s.risk?.supportedTokenProgram!==true||!unit(s.risk?.top10Share)||s.risk.top10Share>maxTop10Share)reason='risk exit';
       else if(ratio<=.65)reason='loss threshold';
       else if(ratio<=p.peakRatio*(1-trail))reason='trailing exit';
-      else if(s.ts-p.opened>=this.c.maxHoldMs&&(this.c.hunter||!strong))reason='time exit';
+      else if(adaptive&&p.lastFlow?.low)reason='low activity';
+      else if(!adaptive&&heldMs>=this.c.maxHoldMs&&(this.c.hunter||!strong))reason='time exit';
       else if(!p.partial && ratio>=2){reason='partial profit';fraction=.5;}
       else if(!strong && ratio>=1.6)reason='weak momentum profit';
       this.metrics(s.ts);
@@ -203,7 +229,8 @@ export class Engine {
         const mark=quote(s,'sell',p.units,this.c);p.mark=mark.ok?mark.proceeds:0;p.unpriced=!mark.ok;
         p.peakRatio=p.mark/p.cost;}
       this.metrics(s.ts);
-      return {action:fraction===1?'sell':'partial',reason,pnlSol:pnl};
+      return {action:fraction===1?'sell':'partial',reason,pnlSol:pnl,
+        ...(reason==='low activity'?{flow:p.lastFlow}:{})};
     }
     if(this.halted||this.dailyHalt)return this.reject('portfolio halt');
     if(this.c.hunter&&this.cooldown.has(s.mint))return this.reject('already sampled');

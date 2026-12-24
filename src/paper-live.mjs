@@ -14,7 +14,7 @@ import {SingleWatch} from './single-watch.mjs';
 import {CurveWatch,formatCurveWatch} from './curve-watch.mjs';
 import {Lab} from './lab.mjs';
 import {checkSocial,SocialBook} from './social-links.mjs';
-import {formatParked,formatPositions,formatCapWindow,formatPreview,formatSocial,formatSocialRow,formatDiscovery,formatQuality,formatHit,formatLab,formatPaperReport,formatPaperTrade} from './report-tr.mjs';
+import {formatFlow,flowRule,formatParked,formatPositions,formatCapWindow,formatPreview,formatSocial,formatSocialRow,formatDiscovery,formatQuality,formatHit,formatLab,formatPaperReport,formatPaperTrade} from './report-tr.mjs';
 const cap=160*1024*1024,period=7*86400000;
 export const pilotConfig=referenceSolUsd=>({startingUsd:1000,referenceSolUsd,maxOpen:2,maxQuoteAgeMs:30000});
 const ledgers=(engine,lab)=>[engine,...(lab?.arms??[]).map(a=>a.engine)];
@@ -43,8 +43,8 @@ export function restoreJournal(rows,{historical=false}={}){
   const engine=new Engine(pilotConfig(header.referenceSolUsd)),context=new ContextBook(),candidates=new Map(),markers=new Map();
   const socials=new SocialBook(),watch=new CurveWatch(),singles=new SingleWatch();
   const counter=()=>({scans:0,queued:0,samples:0,listed:0,both:0,last:null,buys:{},graduated:0,tooOld:0,extended:0});
-  const summary=counter(),previous=counter(),v116=counter(),current=counter();
-  const counters=v=>v===117?current:v===116?v116:v===115?previous:summary;
+  const summary=counter(),previous=counter(),v116=counter(),v117=counter(),current=counter();
+  const counters=v=>v===liveVersion?current:v===117?v117:v===116?v116:v===115?previous:summary;
   let newest=0;
   let snapshots=0,contexts=0,ended=false,lab=null,filtered=false,hunterEra=false,capEra=false,boardEra=false,recoveryEra=false;
   for(const r of rows.slice(1)){
@@ -57,8 +57,8 @@ export function restoreJournal(rows,{historical=false}={}){
     }
     if(r.type==='context'){if(!context.add(r.record))throw Error('Invalid context journal');contexts++;continue;}
     if(r.type==='paper-board-scan'){
-      const union=[116,117].includes(r.version),total=union?r.total:r.common;
-      if((r.version!=null&&![115,116,117].includes(r.version))||(r.version??114)<newest)throw Error('Invalid board scan version');
+      const union=[116,117,118].includes(r.version),total=union?r.total:r.common;
+      if((r.version!=null&&![115,116,117,118].includes(r.version))||(r.version??114)<newest)throw Error('Invalid board scan version');
       if(!Number.isSafeInteger(r.ts)||r.ts<header.startedAt||!Number.isSafeInteger(r.common)||r.common<0||r.common>150||
         ![total,r.shortlist,r.queued].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=300-r.common)||
         total<r.common||r.queued>r.shortlist||r.shortlist>total)throw Error('Invalid board scan');
@@ -99,26 +99,26 @@ export function restoreJournal(rows,{historical=false}={}){
     const s={...r.snapshot};
     if(!Number.isFinite(s.ts)||s.ts<engine.lastTs||s.ts<=(engine.seenTs.get(s.mint)??0))throw Error('Invalid journal order');
     const version=r.research?.version;
-    if(newest&&(![115,116,117].includes(version)||version<newest))throw Error('Legacy snapshot after V1.'+(newest-100)+' boundary');
-    if([115,116,117].includes(version))newest=version;
+    if(newest&&(![115,116,117,118].includes(version)||version<newest))throw Error('Legacy snapshot after V1.'+(newest-100)+' boundary');
+    if([115,116,117,118].includes(version))newest=version;
     const stats=counters(version);
-    if(recoveryEra&&![114,115,116,117].includes(r.research?.version))throw Error('Legacy snapshot after V1.14 boundary');
-    if([114,115,116,117].includes(r.research?.version))recoveryEra=true;
-    if(boardEra&&![113,114,115,116,117].includes(r.research?.version))throw Error('Legacy snapshot after V1.13 boundary');
-    if([113,114,115,116,117].includes(r.research?.version))boardEra=true;
-    if(capEra&&![112,113,114,115,116,117].includes(r.research?.version))throw Error('Legacy snapshot after V1.12 boundary');
-    if([112,113,114,115,116,117].includes(r.research?.version))capEra=true;
-    if(hunterEra&&![111,112,113,114,115,116,117].includes(r.research?.version))throw Error('Legacy snapshot after V1.11 boundary');
-    if([111,112,113,114,115,116,117].includes(r.research?.version))hunterEra=true;
-    if([110,111,112,113,114,115,116,117].includes(r.research?.version)){
+    if(recoveryEra&&![114,115,116,117,118].includes(r.research?.version))throw Error('Legacy snapshot after V1.14 boundary');
+    if([114,115,116,117,118].includes(r.research?.version))recoveryEra=true;
+    if(boardEra&&![113,114,115,116,117,118].includes(r.research?.version))throw Error('Legacy snapshot after V1.13 boundary');
+    if([113,114,115,116,117,118].includes(r.research?.version))boardEra=true;
+    if(capEra&&![112,113,114,115,116,117,118].includes(r.research?.version))throw Error('Legacy snapshot after V1.12 boundary');
+    if([112,113,114,115,116,117,118].includes(r.research?.version))capEra=true;
+    if(hunterEra&&![111,112,113,114,115,116,117,118].includes(r.research?.version))throw Error('Legacy snapshot after V1.11 boundary');
+    if([111,112,113,114,115,116,117,118].includes(r.research?.version))hunterEra=true;
+    if([110,111,112,113,114,115,116,117,118].includes(r.research?.version)){
       if(typeof s.mayhem!=='boolean')throw Error('Missing verified curve mode');
       filtered=true;
     }else if(filtered)throw Error('Legacy snapshot after V1.10 boundary');
-    if([17,18,19,110,111,112,113,114,115,116,117].includes(r.research?.version)||historical){
+    if([17,18,19,110,111,112,113,114,115,116,117,118].includes(r.research?.version)||historical){
       lab??=new Lab(historical?header.referenceSolUsd:s.solUsd,historical?header.startedAt:s.ts);
       const ds=lab.observe(s,r.research,context.at(s.mint,s.ts,s.source).riskBlock===true);
       watch.observe(s,r.research,ds);singles.observe(s,r.research,ds);
-      if([114,115,116,117].includes(r.research?.version)){
+      if([114,115,116,117,118].includes(r.research?.version)){
         stats.samples++;
         const source=boardStatus(r.research.boards,s.mint,s.ts,version);
         if(listed(source))stats.listed++;
@@ -128,14 +128,14 @@ export function restoreJournal(rows,{historical=false}={}){
     }else if(lab)throw Error('Missing V1.10 data after upgrade');
     s.contextRiskBlock=context.at(s.mint,s.ts,s.source).riskBlock===true||(!engine.positions.has(s.mint)&&s.ageMs>entryAgeLimit(r.research));
     const result=engine.onSnapshot(s,r.research);
-    if([114,115,116,117].includes(r.research?.version)&&result.action==='buy')stats.buys.Pilot=(stats.buys.Pilot??0)+1;
+    if([114,115,116,117,118].includes(r.research?.version)&&result.action==='buy')stats.buys.Pilot=(stats.buys.Pilot??0)+1;
     candidates.set(s.mint,r.candidate);markers.set(s.mint,r.marker);snapshots++;
   }
-  return {header,engine,context,candidates,markers,snapshots,contexts,ended,lab,socials,summary,previous,v116,current,watch,singles};
+  return {header,engine,context,candidates,markers,snapshots,contexts,ended,lab,socials,summary,previous,v116,v117,current,watch,singles};
 }
 // Separate, read-only replay. Do not backfill the new account on startup.
 export function previewHunter(rows){
-  const end=rows.findIndex(r=>r.type==='snapshot'&&[111,112,113,114,115,116,117].includes(r.research?.version));
+  const end=rows.findIndex(r=>r.type==='snapshot'&&[111,112,113,114,115,116,117,118].includes(r.research?.version));
   const past=rows.slice(0,end<0?rows.length:end).map(r=>
     r.type==='snapshot'&&r.research?.version===110?{...r,research:{...r.research,version:111}}:r);
   return restoreJournal(past).lab?.report().arms.find(a=>a.trial);
@@ -315,7 +315,7 @@ async function run(){
     if(preview){console.log(formatPreview(previewHunter(rows)));return;}
     const state=restoreJournal(rows,{historical:process.argv.includes('--compare')});
     state.lab?.standardOnly();
-    console.log('V1.17 • Kayıt sayısı',state.snapshots,'• İlk oturum',new Date(state.header.startedAt).toISOString());
+    console.log('V1.18 • Kayıt sayısı',state.snapshots,'• İlk oturum',new Date(state.header.startedAt).toISOString());
     const priceReport=details=>new PriceWatch({dir,start:state.header.startedAt}).report(state.singles.bought,details);
     if(pricesOnly){console.log(priceReport('recent'));return;}
     if(moves){
@@ -334,16 +334,21 @@ async function run(){
     }
     if(brief||status){
       const z=state.current;
-      console.log('V1.17 • SANAL • Başarılı tarama '+z.scans+' • Liste kuyruğuna eklenen '+z.queued+' • İstek '+boards.calls+'/1200');
+      console.log('V1.18 • SANAL • Başarılı tarama '+z.scans+' • Liste kuyruğuna eklenen '+z.queued+' • İstek '+boards.calls+'/1200');
       console.log('Giriş 1–60 dk • İlk 10 en fazla %49 • MCAP en az 11.000 $ • Hareketliler veya Popülerler');
+      console.log(flowRule);
       console.log('Tarama toplamı • Eğri tamamlandı '+z.graduated+' • 60 dk üzeri '+z.tooOld+' • Ön seçimde 10 dk üzeri '+z.extended);
       if(z.last)console.log('Son tarama '+new Date(z.last.ts).toLocaleString('tr-TR',{timeZone:'Europe/Istanbul'})+' TSİ • Farklı coin '+z.last.total+' • Ortak '+z.last.common+' • Ön seçim '+z.last.shortlist+' • Eklenen '+z.last.queued);
       if(z.last)console.log(formatBoardCounts(z.last.counts));
-      console.log('V1.17 gözlem '+z.samples+' • En az bir listede doğrulanan '+z.listed+' • İkisinde '+z.both);
+      console.log('V1.18 gözlem '+z.samples+' • En az bir listede doğrulanan '+z.listed+' • İkisinde '+z.both);
       for(const e of ledgers(state.engine,state.lab)){
         const name=e.c.name??'Pilot';
-        console.log(name+' • V1.17 alım '+(z.buys[name]??0)+' • '+formatPositions(e.report())+
+        console.log(name+' • V1.18 alım '+(z.buys[name]??0)+' • '+formatPositions(e.report())+
           (e.halted||e.dailyHalt?' • Zarar limiti etkin':''));
+        if(e.c.hunter)for(const [mint,p] of e.positions){
+          if(!p.unpriced&&Object.hasOwn(p,'lastFlow'))
+            console.log(mint+' • Son kontrol • '+formatFlow(p.lastFlow));
+        }
       }
       console.log(formatCurveWatch(state.watch.report()));
       console.log(state.singles.report());console.log(priceReport(false));
@@ -560,7 +565,7 @@ async function run(){
       if(listed(live.research.boardStatus))void reviewSocial(s.mint,live.candidate.metadataUri);
       if(hits.length)void notify(formatHit(hits,socials.records.get(s.mint)));
       const trades=decisions.filter(d=>['buy','sell','partial'].includes(d.action));
-      if(trades.length)void notify(trades.map(d=>'V1.17 '+d.name+'\n'+formatPaperTrade(s.mint,d)+'\n'+formatSocialRow(socials.records.get(s.mint))).join('\n\n'));
+      if(trades.length)void notify(trades.map(d=>'V1.18 '+d.name+'\n'+formatPaperTrade(s.mint,d)+'\n'+formatSocialRow(socials.records.get(s.mint))).join('\n\n'));
       console.log(JSON.stringify({type:'paper-comparison',mint:s.mint,ts:s.ts,decisions}));
       markers.set(s.mint,live.marker);snapshots++;
       const result=engine.onSnapshot(s,live.research);console.log(JSON.stringify({type:'paper-decision',mint:s.mint,ts:s.ts,...result,activityComplete:live.activityComplete}));
@@ -584,7 +589,7 @@ async function run(){
     }
   }
   if(!state.ended&&Date.now()-header.startedAt<period){expire();maintain();}
-  console.log('GEM Hunter V1.17 | SANAL TEST');console.log(JSON.stringify(report()));
+  console.log('GEM Hunter V1.18 | SANAL TEST');console.log(JSON.stringify(report()));
   if(Date.now()-header.startedAt>=period||state.ended){finishWindow();return;}
   process.once('SIGTERM',stop);process.once('SIGINT',stop);
   priceTimer=setInterval(()=>void priceTick(),3000);
