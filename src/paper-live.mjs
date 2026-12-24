@@ -2,12 +2,14 @@
 // No private keys, trading endpoints, paid feeds, or automatic deposit.
 import {appendFileSync,mkdirSync,readFileSync,statSync,existsSync,openSync,closeSync,unlinkSync} from 'node:fs';
 import {join} from 'node:path';
+import {maxEntryAgeMs,entryAgeLimit,liveVersion,inWatchBand} from './entry-policy.mjs';
 import {Engine,entryFloorUsd,marketCapUsd} from './engine.mjs';
 import {BoardScan,Boards,boardStatus} from './boards.mjs';
 import {observeCandidate,solUsd} from './live-data.mjs';
 import {pubkey,decode58,RpcReader} from './forensics.mjs';
 import {collectContext,ContextBook} from './context.mjs';
 import {RpcStats} from './quality.mjs';
+import {CurveWatch,formatCurveWatch} from './curve-watch.mjs';
 import {Lab} from './lab.mjs';
 import {checkSocial,SocialBook} from './social-links.mjs';
 import {formatParked,formatPositions,formatCapWindow,formatPreview,formatSocial,formatSocialRow,formatDiscovery,formatQuality,formatHit,formatLab,formatPaperReport,formatPaperTrade} from './report-tr.mjs';
@@ -28,13 +30,19 @@ export function heldSchedule(engine,lab,now){
   for(const m of regular)due.delete(m);
   return {regular:[...regular],due:[...due.keys()].sort((a,b)=>due.get(a)-due.get(b))};
 }
+function formatBoardCounts(c){
+  return 'Liste tahmini • 1–60 dk, 11.000 $ ve üzeri, eğri açık görünüyor'+
+    '\nSadece Hareketliler '+c.moversOnly+' • Sadece Popülerler '+c.trendingOnly+' • Ortak '+c.both;
+}
 export function restoreJournal(rows,{historical=false}={}){
   const header=rows[0];
   if(header?.type!=='session'||header.version!==1||header.mode!=='live-paper'||!Number.isFinite(header.startedAt)||
     !(header.referenceSolUsd>0))throw Error('Invalid paper journal header; do not reset');
   const engine=new Engine(pilotConfig(header.referenceSolUsd)),context=new ContextBook(),candidates=new Map(),markers=new Map();
-  const socials=new SocialBook();
-  const summary={scans:0,queued:0,samples:0,both:0,last:null,buys:{}};
+  const socials=new SocialBook(),watch=new CurveWatch();
+  const counter=()=>({scans:0,queued:0,samples:0,both:0,last:null,buys:{},graduated:0,tooOld:0,extended:0});
+  const summary=counter(),current=counter();
+  let latest=false;
   let snapshots=0,contexts=0,ended=false,lab=null,filtered=false,hunterEra=false,capEra=false,boardEra=false,recoveryEra=false;
   for(const r of rows.slice(1)){
     if(ended)throw Error("Unexpected record after session end");
@@ -49,7 +57,18 @@ export function restoreJournal(rows,{historical=false}={}){
       if(!Number.isSafeInteger(r.ts)||r.ts<header.startedAt||
         ![r.common,r.shortlist,r.queued].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=150)||
         r.queued>r.shortlist||r.shortlist>r.common)throw Error('Invalid board scan');
-      recoveryEra=true;summary.scans++;summary.queued+=r.queued;summary.last=r;
+      if(r.version===liveVersion){
+        if(![r.graduated,r.tooOld,r.extended,r.counts?.moversOnly,r.counts?.trendingOnly,r.counts?.both]
+             .every(n=>Number.isSafeInteger(n)&&n>=0&&n<=150)||r.counts.both>r.shortlist||
+           r.graduated+r.tooOld+r.shortlist!==r.common||r.extended>r.shortlist)throw Error('Invalid V1.15 board counts');
+        if(!Array.isArray(r.graduates)||r.graduates.length!==r.graduated||
+           !r.graduates.every(pubkey)||new Set(r.graduates).size!==r.graduated)throw Error('Invalid V1.15 graduates');
+        watch.complete(r.graduates,r.ts);
+        latest=true;
+        current.graduated+=r.graduated;current.tooOld+=r.tooOld;current.extended+=r.extended;
+      }else if(latest||r.version!=null)throw Error('Invalid board scan version');
+      const stats=latest?current:summary;
+      recoveryEra=true;stats.scans++;stats.queued+=r.queued;stats.last=r;
       continue;
     }
     if(r.type==='paper-park'){
@@ -62,37 +81,41 @@ export function restoreJournal(rows,{historical=false}={}){
       r.marker?.ts!==r.snapshot.ts)throw Error('Invalid paper journal record');
     const s={...r.snapshot};
     if(!Number.isFinite(s.ts)||s.ts<engine.lastTs||s.ts<=(engine.seenTs.get(s.mint)??0))throw Error('Invalid journal order');
-    if(recoveryEra&&r.research?.version!==114)throw Error('Legacy snapshot after V1.14 boundary');
-    if(r.research?.version===114)recoveryEra=true;
-    if(boardEra&&![113,114].includes(r.research?.version))throw Error('Legacy snapshot after V1.13 boundary');
-    if([113,114].includes(r.research?.version))boardEra=true;
-    if(capEra&&![112,113,114].includes(r.research?.version))throw Error('Legacy snapshot after V1.12 boundary');
-    if([112,113,114].includes(r.research?.version))capEra=true;
-    if(hunterEra&&![111,112,113,114].includes(r.research?.version))throw Error('Legacy snapshot after V1.11 boundary');
-    if([111,112,113,114].includes(r.research?.version))hunterEra=true;
-    if([110,111,112,113,114].includes(r.research?.version)){
+    if(latest&&r.research?.version!==liveVersion)throw Error('Legacy snapshot after V1.15 boundary');
+    if(r.research?.version===liveVersion)latest=true;
+    const stats=latest?current:summary;
+    if(recoveryEra&&![114,115].includes(r.research?.version))throw Error('Legacy snapshot after V1.14 boundary');
+    if([114,115].includes(r.research?.version))recoveryEra=true;
+    if(boardEra&&![113,114,115].includes(r.research?.version))throw Error('Legacy snapshot after V1.13 boundary');
+    if([113,114,115].includes(r.research?.version))boardEra=true;
+    if(capEra&&![112,113,114,115].includes(r.research?.version))throw Error('Legacy snapshot after V1.12 boundary');
+    if([112,113,114,115].includes(r.research?.version))capEra=true;
+    if(hunterEra&&![111,112,113,114,115].includes(r.research?.version))throw Error('Legacy snapshot after V1.11 boundary');
+    if([111,112,113,114,115].includes(r.research?.version))hunterEra=true;
+    if([110,111,112,113,114,115].includes(r.research?.version)){
       if(typeof s.mayhem!=='boolean')throw Error('Missing verified curve mode');
       filtered=true;
     }else if(filtered)throw Error('Legacy snapshot after V1.10 boundary');
-    if([17,18,19,110,111,112,113,114].includes(r.research?.version)||historical){
+    if([17,18,19,110,111,112,113,114,115].includes(r.research?.version)||historical){
       lab??=new Lab(historical?header.referenceSolUsd:s.solUsd,historical?header.startedAt:s.ts);
       const ds=lab.observe(s,r.research,context.at(s.mint,s.ts,s.source).riskBlock===true);
-      if(r.research?.version===114){
-        summary.samples++;
-        if(boardStatus(r.research.boards,s.mint,s.ts)==='both')summary.both++;
-        for(const d of ds)if(d.action==='buy')summary.buys[d.name]=(summary.buys[d.name]??0)+1;
+      watch.observe(s,r.research,ds);
+      if([114,115].includes(r.research?.version)){
+        stats.samples++;
+        if(boardStatus(r.research.boards,s.mint,s.ts)==='both')stats.both++;
+        for(const d of ds)if(d.action==='buy')stats.buys[d.name]=(stats.buys[d.name]??0)+1;
       }
     }else if(lab)throw Error('Missing V1.10 data after upgrade');
-    s.contextRiskBlock=context.at(s.mint,s.ts,s.source).riskBlock===true||(!engine.positions.has(s.mint)&&s.ageMs>600000);
+    s.contextRiskBlock=context.at(s.mint,s.ts,s.source).riskBlock===true||(!engine.positions.has(s.mint)&&s.ageMs>entryAgeLimit(r.research));
     const result=engine.onSnapshot(s,r.research);
-    if(r.research?.version===114&&result.action==='buy')summary.buys.Pilot=(summary.buys.Pilot??0)+1;
+    if([114,115].includes(r.research?.version)&&result.action==='buy')stats.buys.Pilot=(stats.buys.Pilot??0)+1;
     candidates.set(s.mint,r.candidate);markers.set(s.mint,r.marker);snapshots++;
   }
-  return {header,engine,context,candidates,markers,snapshots,contexts,ended,lab,socials,summary};
+  return {header,engine,context,candidates,markers,snapshots,contexts,ended,lab,socials,summary,current,watch};
 }
 // Separate, read-only replay. Do not backfill the new account on startup.
 export function previewHunter(rows){
-  const end=rows.findIndex(r=>r.type==='snapshot'&&[111,112,113,114].includes(r.research?.version));
+  const end=rows.findIndex(r=>r.type==='snapshot'&&[111,112,113,114,115].includes(r.research?.version));
   const past=rows.slice(0,end<0?rows.length:end).map(r=>
     r.type==='snapshot'&&r.research?.version===110?{...r,research:{...r.research,version:111}}:r);
   return restoreJournal(past).lab?.report().arms.find(a=>a.trial);
@@ -111,12 +134,23 @@ async function notify(message){
 function validSig(s){try{return typeof s==='string'&&s.length<=88&&decode58(s).length===64;}catch{return false;}}
 export class CandidateQueue{
   constructor(capacity=3){this.direct=new Map();this.stream=new Map();this.turn=0;this.priority=new Map();this.capacity=capacity;this.later=new Map();this.pending=new Map();this.seen=new Set();}
-  offer(e,now){
+  offer(e,now,solPrice){
     if(e?.txType!=='create'||!pubkey(e.mint)||!validSig(e.signature)||this.seen.has(e.mint))return false;
     this.seen.add(e.mint);if(this.seen.size>10000)this.seen.delete(this.seen.values().next().value);
     this.stream.set(e.mint,{signature:e.signature,receivedAt:now});
     if(this.stream.size>10000)this.stream.delete(this.stream.keys().next().value);
-    if(this.direct.has(e.mint)||this.pending.size>=this.capacity)return false;
+    if(this.direct.has(e.mint))return false;
+    // Stream MCAP only suggests priority. Never pass it to the order engine.
+    if(Number.isFinite(e.marketCapSol)&&e.marketCapSol>0&&solPrice>0&&inWatchBand(e.marketCapSol*solPrice)&&this.capacity){
+      if(this.pending.size>=this.capacity){
+        const last=[...this.pending.values()].reverse().find(x=>!x.createdAt&&!x.bandHint);
+        if(!last)return false;
+        this.pending.delete(last.mint);
+      }
+      this.pending.set(e.mint,{mint:e.mint,signature:e.signature,receivedAt:now,bandHint:true});
+      return true;
+    }
+    if(this.pending.size>=this.capacity)return false;
     this.pending.set(e.mint,{mint:e.mint,signature:e.signature,receivedAt:now});return true;
   }
   offerBoard({entries,expiresAt},now,held,known){
@@ -125,9 +159,9 @@ export class CandidateQueue{
     for(const {mint} of entries){
       if(!pubkey(mint)||held.has(mint))continue;
       const old=known.get(mint);
-      if(old?.createdAt&&now-old.createdAt>600000)continue;
+      if(old?.createdAt&&now-old.createdAt>maxEntryAgeMs)continue;
       const event=this.stream.get(mint);
-      const signature=event&&now-event.receivedAt<=600000?event.signature:undefined;
+      const signature=event&&now-event.receivedAt<=maxEntryAgeMs?event.signature:undefined;
       for(const queue of [this.priority,this.pending,this.later])queue.delete(mint);
       this.direct.set(mint,{mint,signature,receivedAt:now,...old,fromBoard:true,expiresAt});
     }
@@ -140,11 +174,23 @@ export class CandidateQueue{
       this.direct.delete(mint);
       if(c.expiresAt>now)return c;
     }
+    for(const [mint,c] of this.pending){
+      if(c.bandHint&&now-c.receivedAt>=45000&&now-c.receivedAt<=maxEntryAgeMs&&!(c.due>now)){
+        this.pending.delete(mint);return {...c,bandHint:false};
+      }
+    }
+    for(const [mint,c] of this.priority){
+      if(now-(c.createdAt??c.receivedAt)>maxEntryAgeMs){this.priority.delete(mint);continue;}
+      if(c.bandReview&&c.due<=now){
+        this.priority.delete(mint);
+        return c;
+      }
+    }
     const rotation=[this.priority,this.pending,this.priority,this.later];
     for(let i=0;i<4;i++){
       const queue=rotation[this.turn++%4];
       for(const [m,c] of queue){
-        if(now-c.receivedAt>600000){queue.delete(m);continue;}
+        if(now-(c.createdAt??c.receivedAt)>maxEntryAgeMs){queue.delete(m);continue;}
         if(!c.createdAt&&now-c.receivedAt<45000||c.due>now)continue;
         queue.delete(m);
         return c;
@@ -153,8 +199,12 @@ export class CandidateQueue{
     return null;
   }
   requeue(c,now){
-    if(now-c.receivedAt>600000||this.direct.has(c.mint))return;
+    if(now-(c.createdAt??c.receivedAt)>maxEntryAgeMs||this.direct.has(c.mint))return;
     if(c.priority){
+      if(c.bandReview&&this.priority.size>=Math.min(4,this.capacity)){
+        const stale=[...this.priority.values()].find(p=>!p.bandReview);
+        if(stale){this.priority.delete(stale.mint);this.requeue({...stale,priority:false},now);}
+      }
       if(this.priority.size<Math.min(4,this.capacity)){
         this.priority.set(c.mint,c);
         return;
@@ -172,9 +222,19 @@ export class CandidateQueue{
 }
 // Return after the first comparison for dormant tokens, then take a later
 // sample to measure missed moves without keeping the entire queue occupied.
-export function revisit(c,s,now){
+export function revisit(c,s,now,supply,status){
   const rounds=(c.rounds??0)+1;
-  if(s.mayhem===true||s.migrated||s.ageMs>=600000)return null;
+  if(s.mayhem===true||s.migrated||s.ageMs>=maxEntryAgeMs)return null;
+  if(status==='outside'){
+    // Allow one recheck after the current board expires. No membership
+    // proof is carried forward and the shared quota still applies.
+    if(c.relisted||!inWatchBand(marketCapUsd(s,supply)))return null;
+    return {...c,rounds,relisted:true,priority:false,followUp:true,bandReview:false,due:now+62000};
+  }
+  // One fast second measurement per mint. Do not monopolise the queue.
+  const bandReview=!c.bandReviewed&&inWatchBand(marketCapUsd(s,supply));
+  if(bandReview)return {...c,rounds,priority:true,followUp:false,bandReview:true,bandReviewed:true,due:now+1500};
+  if(c.bandReview)c={...c,bandReview:false};
   if(rounds>=2&&s.realSol<1){
     if(c.followUp)return null;
     return {...c,rounds,priority:false,followUp:true,due:now+300000};
@@ -195,7 +255,7 @@ export function planTick(open,pending,turn,index,now){
 export async function screenBoards(live,boards,held,blocked,clock=Date.now){
   const {snapshot:s,research:r}=live;
   if(held||blocked||s.mayhem!==false||s.migrated!==false||s.sameCreationBlock!==false||
-     s.ageMs<60000||s.ageMs>600000||s.ts-s.quoteTs>30000||
+     s.ageMs<60000||s.ageMs>entryAgeLimit(r)||s.ts-s.quoteTs>30000||
      !(marketCapUsd(s,r.supply)>=entryFloorUsd))return;
   r.boards=await boards.check(s.mint);
   const now=clock(),elapsed=now-s.ts;
@@ -208,12 +268,14 @@ async function run(){
   const path=join(dir,'paper-live.jsonl'),lockPath=join(dir,'paper-live.lock');
   const boards=new Boards({dir});
   if(process.argv.includes('--boards-check')){
-    const counts=await boards.diagnostic();
+    const counts=await boards.discover();
     if(!counts){
       console.log('Liste kontrolü başarısız • '+boards.status+' • Doğrulama olmadan yeni alım yapılmaz.');
       process.exitCode=1;return;
     }
-    console.log('Listeler okundu • Hareketliler '+counts.movers+' • Popülerler '+counts.trending+' • Ortak '+counts.both);
+    console.log('Listeler okundu • Hareketliler '+boards.cache.get('movers').mints.size+' • Popülerler '+boards.cache.get('trending').mints.size+' • Ortak '+counts.both);
+    console.log('Eğri tamamlandı '+counts.graduated+' • 60 dk üzeri '+counts.tooOld+' • Ön seçim '+counts.entries.length);
+    console.log(formatBoardCounts(counts.counts));
     return;
   }
   if(process.argv.includes('--check')){
@@ -231,7 +293,7 @@ async function run(){
     if(preview){console.log(formatPreview(previewHunter(rows)));return;}
     const state=restoreJournal(rows,{historical:process.argv.includes('--compare')});
     state.lab?.standardOnly();
-    console.log('V1.14 • Kayıt sayısı',state.snapshots,'• İlk oturum',new Date(state.header.startedAt).toISOString());
+    console.log('V1.15 • Kayıt sayısı',state.snapshots,'• İlk oturum',new Date(state.header.startedAt).toISOString());
     if(process.argv.includes('--cap-coverage')&&state.lab){
       console.log(formatCapWindow(state.lab.capReport(111),true));
     }
@@ -241,15 +303,19 @@ async function run(){
       console.log(formatDiscovery(state.lab.report().discovery,true));
     }
     if(brief||status){
-      const z=state.summary;
-      console.log('V1.14 • SANAL • Başarılı tarama '+z.scans+' • Liste kuyruğuna eklenen '+z.queued+' • İstek '+boards.calls+'/1200');
+      const z=state.current;
+      console.log('V1.15 • SANAL • Başarılı tarama '+z.scans+' • Liste kuyruğuna eklenen '+z.queued+' • İstek '+boards.calls+'/1200');
+      console.log('Giriş 1–60 dk • İlk 10 en fazla %49 • MCAP en az 11.000 $ • İki liste zorunlu');
+      console.log('Tarama toplamı • Eğri tamamlandı '+z.graduated+' • 60 dk üzeri '+z.tooOld+' • Ön seçimde 10 dk üzeri '+z.extended);
       if(z.last)console.log('Son tarama '+new Date(z.last.ts).toLocaleString('tr-TR',{timeZone:'Europe/Istanbul'})+' TSİ • Ortak '+z.last.common+' • Ön seçim '+z.last.shortlist+' • Eklenen '+z.last.queued);
-      console.log('V1.14 gözlem '+z.samples+' • İki liste doğrulanan gözlem '+z.both);
+      if(z.last)console.log(formatBoardCounts(z.last.counts));
+      console.log('V1.15 gözlem '+z.samples+' • İki liste doğrulanan gözlem '+z.both);
       for(const e of ledgers(state.engine,state.lab)){
         const name=e.c.name??'Pilot';
-        console.log(name+' • V1.14 alım '+(z.buys[name]??0)+' • '+formatPositions(e.report())+
+        console.log(name+' • V1.15 alım '+(z.buys[name]??0)+' • '+formatPositions(e.report())+
           (e.halted||e.dailyHalt?' • Zarar limiti etkin':''));
       }
+      console.log(formatCurveWatch(state.watch.report()));
       if(brief)return;
       const lab=state.lab?.report();
       console.log(formatLab(lab));
@@ -293,8 +359,10 @@ async function run(){
   const scan=new BoardScan(boards,header.startedAt+period,info=>{
     if(stopped||Date.now()-header.startedAt>=period)return 0;
     const queued=q.offerBoard(info,Date.now(),active(),candidates);
-    const row={type:'paper-board-scan',ts:Date.now(),common:info.both,shortlist:info.entries.length,queued};
-    append(row);console.log(JSON.stringify(row));
+    const row={type:'paper-board-scan',version:liveVersion,ts:Date.now(),
+      graduates:info.graduates,counts:info.counts,graduated:info.graduated,tooOld:info.tooOld,extended:info.extended,common:info.both,shortlist:info.entries.length,queued};
+    append(row);state.watch.complete(row.graduates,row.ts);
+    const {graduates,...totals}=row;console.log(JSON.stringify(totals));
     return queued;
   });
   function maintain(){
@@ -323,9 +391,10 @@ async function run(){
   }
   async function sendReport(r,kind){
     await notify('İlk pilot hesabı\n'+formatPaperReport(r,kind)+'\n\n'+formatLab(r.comparison)+
-      '\nPumpFomo • '+boards.status+' • İstek '+boards.calls+'/1200'+
+      '\n'+formatCurveWatch(state.watch.report())+'\nPumpFomo • '+boards.status+' • İstek '+boards.calls+'/1200'+
       '\nDoğrudan tarama • Son başlatmadan beri '+r.boardScan.scans+' başarılı • '+r.boardScan.errors+' başarısız • Kuyruğa eklenen '+r.boardScan.queued+
-      '\nSon başarılı tarama • Ortak '+r.boardScan.common+' • Ön seçim '+r.boardScan.shortlist);
+      '\nSon başarılı tarama • Ortak '+r.boardScan.common+' • Ön seçim '+r.boardScan.shortlist+
+      (r.boardScan.scans?'\nEğri tamamlandı '+r.boardScan.graduated+' • 60 dk üzeri '+r.boardScan.tooOld+' • Ön seçimde 10 dk üzeri '+r.boardScan.extended+'\n'+formatBoardCounts(r.boardScan.counts):''));
     if(kind!=='stopped'){
       await notify(formatQuality(r.comparison,r.rpc,r.skipReasons)+'\n\n'+formatSocial(r.socials));
       if(r.comparison?.discovery.seen)await notify(formatDiscovery(r.comparison.discovery));
@@ -353,7 +422,7 @@ async function run(){
     socket.addEventListener('open',()=>socket.send(JSON.stringify({method:'subscribeNewToken'})));
     socket.addEventListener('message',async e=>{try{
       const raw=typeof e.data==='string'?e.data:await e.data.text();if(stopped||raw.length>65536)return;
-      const event=JSON.parse(raw);if(q.offer(event,Date.now()))events++;
+      const event=JSON.parse(raw);if(q.offer(event,Date.now(),Date.now()-lastPriceAt<=120000?price:null))events++;
     }catch{networkErrors++;}});
     socket.addEventListener('error',()=>networkErrors++);
     socket.addEventListener('close',()=>{if(!stopped)reconnect=setTimeout(connect,30000);});
@@ -441,21 +510,22 @@ async function run(){
       if(Date.now()-header.startedAt>=period){finishWindow();return;}
       q.direct.delete(c.mint);
       const blocked=context.at(s.mint,s.ts,s.source).riskBlock===true;
-      s.contextRiskBlock=blocked||(!engine.positions.has(s.mint)&&s.ageMs>600000);
+      s.contextRiskBlock=blocked||(!engine.positions.has(s.mint)&&s.ageMs>maxEntryAgeMs);
       append({type:'snapshot',snapshot:s,candidate:live.candidate,marker:live.marker,research:live.research});
       lab??=new Lab(s.solUsd,s.ts);
       const decisions=lab.observe(s,live.research,blocked);
+      state.watch.observe(s,live.research,decisions);
       const hits=decisions.filter(d=>d.hit).map(d=>({name:d.name,...d.hit}));
       if(live.research.boardStatus==='both')void reviewSocial(s.mint,live.candidate.metadataUri);
       if(hits.length)void notify(formatHit(hits,socials.records.get(s.mint)));
       const trades=decisions.filter(d=>['buy','sell','partial'].includes(d.action));
-      if(trades.length)void notify(trades.map(d=>'V1.14 '+d.name+'\n'+formatPaperTrade(s.mint,d)+'\n'+formatSocialRow(socials.records.get(s.mint))).join('\n\n'));
+      if(trades.length)void notify(trades.map(d=>'V1.15 '+d.name+'\n'+formatPaperTrade(s.mint,d)+'\n'+formatSocialRow(socials.records.get(s.mint))).join('\n\n'));
       console.log(JSON.stringify({type:'paper-comparison',mint:s.mint,ts:s.ts,decisions}));
       markers.set(s.mint,live.marker);snapshots++;
       const result=engine.onSnapshot(s,live.research);console.log(JSON.stringify({type:'paper-decision',mint:s.mint,ts:s.ts,...result,activityComplete:live.activityComplete}));
       if(['buy','sell','partial'].includes(result.action))void notify('İlk pilot hesabı\n'+formatPaperTrade(s.mint,result)+'\n'+formatSocialRow(socials.records.get(s.mint)));
-      if(!active().has(c.mint)&&live.research.boardStatus!=='outside'){
-        const next=revisit(live.candidate,s,Date.now());
+      if(!active().has(c.mint)){
+        const next=revisit(live.candidate,s,Date.now(),live.research.supply,live.research.boardStatus);
         if(next)q.requeue(next,Date.now());
       }
       // Free market/context data is timestamped separately, for future decisions only.
@@ -473,7 +543,7 @@ async function run(){
     }
   }
   if(!state.ended&&Date.now()-header.startedAt<period){expire();maintain();}
-  console.log('GEM Hunter V1.14 | SANAL TEST');console.log(JSON.stringify(report()));
+  console.log('GEM Hunter V1.15 | SANAL TEST');console.log(JSON.stringify(report()));
   if(Date.now()-header.startedAt>=period||state.ended){finishWindow();return;}
   process.once('SIGTERM',stop);process.once('SIGINT',stop);
   connect();void scan.refresh().catch(scanError);interval=setInterval(()=>void tick(),12000);

@@ -1,4 +1,5 @@
 // Paper research only. All quotes are counterfactual, in SOL, never executable orders.
+import {entryFloorUsd,entryAgeLimit,entryShareLimit,measuredShare} from './entry-policy.mjs';
 import {boardStatus} from './boards.mjs';
 export const defaults = Object.freeze({
   startingUsd: 1000, referenceSolUsd: 150, positionUsd: 20, maxOpen: 5,
@@ -14,7 +15,7 @@ const unit = x => nonnegative(x) && x <= 1;
 const clamp = (x,a,b) => Math.max(a,Math.min(b,x));
 const sum = xs => xs.reduce((a,b)=>a+b,0);
 
-export const entryFloorUsd=11_000;
+export {entryFloorUsd};
 // Use only the observed curve, token supply and SOL/USD at this observation.
 // A previously reached high or a rounded figure in a message cannot qualify.
 export function marketCapUsd(s,supply){
@@ -159,6 +160,13 @@ export class Engine {
     if(pos(s.solUsd))this.lastSolUsd=s.solUsd;
     this.metrics(s.ts);
     const p=this.positions.get(s.mint);
+    // Keep a holding's original concentration rule for its exit checks.
+    const maxTop10Share=p?.maxTop10Share??(research?.version>=115?entryShareLimit(research):this.c.maxTop10Share);
+    const policy={...this.c,maxTop10Share};
+    if(research?.version>=115){
+      const share=measuredShare(s,research);
+      if(share!==null)s={...s,risk:{...s.risk,top10Share:share}};
+    }
     if(p) {
       // Unknown, stale, migrated and unfillable exits never become fictional profits.
       if (s.source!==p.source || s.venue!=='pump-sol-curve' || s.migrated!==false ||
@@ -170,12 +178,12 @@ export class Engine {
       p.mark=q.proceeds;p.markTs=s.ts;p.unpriced=false;delete p.failedSince;
       const ratio=q.proceeds/p.cost;
       p.peakRatio=Math.max(p.peakRatio,ratio);
-      const strong=score(s)>=80 && s.mevRisk===false && entryRisk(s,this.c)===null;
+      const strong=score(s)>=80 && s.mevRisk===false && entryRisk(s,policy)===null;
       const trail=strong?.30:.18;
       let reason='',fraction=1;
       const remainingCap=p.cost;
       if(p.parkedAt)reason='recovered exit';
-      else if(s.mayhem===true||this.halted||this.dailyHalt||flowRisk(s,this.c)||creatorRisk(s,this.c)||s.risk?.mintAuthorityDisabled!==true||s.risk?.freezeAuthorityDisabled!==true||s.risk?.supportedTokenProgram!==true||!unit(s.risk?.top10Share)||s.risk.top10Share>this.c.maxTop10Share)reason='risk exit';
+      else if(s.mayhem===true||this.halted||this.dailyHalt||flowRisk(s,this.c)||creatorRisk(s,this.c)||s.risk?.mintAuthorityDisabled!==true||s.risk?.freezeAuthorityDisabled!==true||s.risk?.supportedTokenProgram!==true||!unit(s.risk?.top10Share)||s.risk.top10Share>maxTop10Share)reason='risk exit';
       else if(ratio<=.65)reason='loss threshold';
       else if(ratio<=p.peakRatio*(1-trail))reason='trailing exit';
       else if(s.ts-p.opened>=this.c.maxHoldMs&&(this.c.hunter||!strong))reason='time exit';
@@ -201,6 +209,7 @@ export class Engine {
     if(this.c.hunter&&this.cooldown.has(s.mint))return this.reject('already sampled');
     if(s.ts<(this.cooldown.get(s.mint)??0))return this.reject('cooldown');
     if(this.activeCount()>=this.c.maxOpen)return this.reject('position cap');
+    if(research?.version>=115&&s.ageMs>entryAgeLimit(research))return this.reject('entry window expired');
     if(s.contextRiskBlock===true)return this.reject('context concentration/liquidity risk');
     // Old journal rows must reconstruct the original ledgers, including open
     // positions below the new floor. Exits above never consult this check.
@@ -215,7 +224,7 @@ export class Engine {
       const status=boardStatus(research.boards,s.mint,s.ts);
       if(status!=='both')return this.reject(status==='outside'?'outside boards':'boards unavailable');
     }
-    const risk=entryRisk(s,this.c); if(risk)return this.reject(risk);
+    const risk=entryRisk(s,policy); if(risk)return this.reject(risk);
     if(score(s)<this.c.minScore)return this.reject('weak signal');
     const q=quote(s,'buy',this.c.positionUsd/s.solUsd,this.c);
     if(!q.ok)return this.reject(q.reason);
@@ -243,7 +252,7 @@ export class Engine {
       assessment={scenarioNet:target.proceeds/q.cost-1};
     }
     this.cash-=q.cost;this.fees+=q.fees;
-    this.positions.set(s.mint,{source:s.source,units:q.units,cost:q.cost,mark:immediate.proceeds,
+    this.positions.set(s.mint,{maxTop10Share,source:s.source,units:q.units,cost:q.cost,mark:immediate.proceeds,
       opened:s.ts,markTs:s.ts,partial:false,peakRatio:immediate.proceeds/q.cost,unpriced:false});
     this.metrics(s.ts);
     return {action:'buy',costSol:q.cost,slippage:q.required,...assessment,...(entryCapUsd?{entryCapUsd}:{}),

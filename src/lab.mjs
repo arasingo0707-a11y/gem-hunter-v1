@@ -1,4 +1,5 @@
 // Independent paper accounts. Identical inputs, no signing or order endpoints.
+import {entryAgeLimit,entryShareLimit,measuredShare} from './entry-policy.mjs';
 import {boardStatus} from './boards.mjs';
 import {Discovery} from './discovery.mjs';
 import {Engine,entryFloorUsd,marketCapUsd} from './engine.mjs';
@@ -91,13 +92,13 @@ export class MatchedWallets {
 // are price paths, never hypothetical fills, holdings, fees or portfolio P&L.
 class Rejections {
   paths=new Map();
-  observe(s,decision,detail){
+  observe(s,decision,detail,ageLimit){
     if(s.migrated!==false||s.venue!=='pump-sol-curve'||!Number.isFinite(s.quoteTs)||
        s.ts<s.quoteTs||s.ts-s.quoteTs>30000||!(s.vToken>0&&s.vSol>0))return;
     const price=s.vSol/s.vToken;
     const p=this.paths.get(s.mint);
     if(!p){
-      if(decision.action==='skip'&&s.ageMs>=minute&&s.ageMs<=600000)
+      if(decision.action==='skip'&&s.ageMs>=minute&&s.ageMs<=ageLimit)
         this.paths.set(s.mint,{ts:s.ts,price,reason:decision.reason,detail,high:0,low:Infinity});
       return;
     }
@@ -150,12 +151,12 @@ export class Lab {
   open(){return new Set(this.arms.flatMap(a=>[...a.engine.positions.keys()]));}
   missing(mint,ts){for(const a of this.arms)a.engine.markUnavailable(mint,ts);}
   observe(raw,extra,blocked=false){
-    if([110,111,112,113,114].includes(extra?.version))this.standardOnly();
+    if([110,111,112,113,114,115].includes(extra?.version))this.standardOnly();
     if(raw.mayhem===true||(this.filtered&&raw.mayhem!==false)){
       return this.arms.map(({name,engine})=>({name,...(raw.mayhem===true&&engine.positions.has(raw.mint)?
         engine.onSnapshot(raw):{action:'skip',reason:'mayhem or unknown mode'})}));
     }
-    if([111,112,113,114].includes(extra?.version)&&!this.hunter){
+    if([111,112,113,114,115].includes(extra?.version)&&!this.hunter){
       this.hunter={name:hunter.name,...armCounters(),trial:{startedAt:raw.ts,entries:new Map(),skips:{}},
         engine:new Engine({...hunter,startingUsd:1000,referenceSolUsd:raw.solUsd,maxOpen:2,maxQuoteAgeMs:30000,maxSlip:.07})};
       this.arms.push(this.hunter);
@@ -163,13 +164,14 @@ export class Lab {
     const listed=extra?.version>=113?boardStatus(extra.boards,raw.mint,raw.ts):'both';
     if(extra?.version>=113&&Object.hasOwn(extra,'boards'))this.boardCounts[listed]++;
     const proven=listed==='both'?this.wallets.signals(raw,extra):this.wallets.signals(raw,null);
+    const ageLimit=entryAgeLimit(extra),maxTop10Share=entryShareLimit(extra);
     const s={...raw,risk:{...raw.risk},activity:raw.activity?{...raw.activity,provenWallets:proven}:null,
-      contextRiskBlock:blocked||raw.ageMs>600000};
+      contextRiskBlock:blocked||raw.ageMs>ageLimit};
     const share=extra?.distribution?.share;
-    const measured=Number.isFinite(share)&&share>=0&&share<=1&&share<=s.risk.top10Share;
+    const measured=extra?.version>=115?measuredShare(s,extra)!==null:Number.isFinite(share)&&share>=0&&share<=1&&share<=s.risk.top10Share;
     if(measured)s.risk.top10Share=share;
     if(listed==='both')this.discovery.observe(s,extra,measured);
-    if([18,19,110,111,112,113,114].includes(extra?.version)){
+    if([18,19,110,111,112,113,114,115].includes(extra?.version)){
       const q=this.quality;
       q.samples++;
       if(extra.expanded){q.expanded++;if(s.activity)q.recovered++;}
@@ -188,7 +190,7 @@ export class Lab {
     if(eligible){c.eligibleAge++;if(s.risk.top10Share>.35)c.above35++;}
     // Separate historical coverage from new observations. Count a mint only
     // once per window even if it crosses the threshold repeatedly.
-    if(eligible&&[111,112,113,114].includes(extra?.version)&&s.source==='observed-snapshot'&&
+    if(eligible&&[111,112,113,114,115].includes(extra?.version)&&s.source==='observed-snapshot'&&
        s.venue==='pump-sol-curve'&&s.migrated===false&&Number.isFinite(s.quoteTs)&&
        s.quoteTs>0&&s.quoteTs<=s.ts&&s.ts-s.quoteTs<=30000){
       const cohort=extra.version===111?111:112;
@@ -205,16 +207,16 @@ export class Lab {
       const e=a.engine;
       if(eligible&&s.realSol>=e.c.minLiquiditySol){
         a.liquid++;
-        if(Number.isFinite(s.risk.top10Share)&&s.risk.top10Share>=0&&s.risk.top10Share<=.35)a.both++;
+        if(Number.isFinite(s.risk.top10Share)&&s.risk.top10Share>=0&&s.risk.top10Share<=maxTop10Share)a.both++;
       }
       const held=e.positions.has(s.mint);
       const result=a.trial?trialDecision(a,s,extra,measured,held):e.onSnapshot(s,extra);
-      const detail=!held&&result.action==='skip'?explainSkip(s,result,e.c,measured,extra?.historyIssue):null;
+      const detail=!held&&result.action==='skip'?explainSkip(s,result,{...e.c,maxTop10Share},measured,extra?.historyIssue):null;
       if(detail){
         a.groups[detail.group]++;
         for(const key of [...detail.unknown,...detail.observed])a.causes[key]=(a.causes[key]??0)+1;
       }
-      const hit=listed==='both'?a.paths.observe(s,held||result.reason==='already sampled'?{}:result,detail):undefined;
+      const hit=listed==='both'?a.paths.observe(s,held||result.reason==='already sampled'?{}:result,detail,ageLimit):undefined;
       if(hit)hits.push({name:a.name,...hit});
       return {name:a.name,...result,...(detail?{detail}:{}),...(hit?{hit}:{})};
     });

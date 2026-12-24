@@ -1,6 +1,7 @@
 // PumpFomo read:pump, public board data only. Never send a candidate or a wallet.
 import {appendFileSync,existsSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {entryFloorUsd,maxEntryAgeMs,inWatchBand} from './entry-policy.mjs';
 import {pubkey} from './forensics.mjs';
 
 const ttl=60_000, maxCalls=1200;
@@ -99,15 +100,25 @@ export class Boards{
     const now=this.clock();
     if(!b||!fresh(a.ts,now)||!fresh(b.ts,now))return null;
     const common=[...a.mints].filter(m=>b.mints.has(m)),entries=[];
+    const graduates=[];
+    let tooOld=0,extended=0;
     for(const mint of common){
       const x=a.hints.get(mint),y=b.hints.get(mint);
-      if(x.graduated||y.graduated||x.age>600||y.age>600)continue;
+      if(x.graduated||y.graduated){graduates.push(mint);continue;}
+      const age=Math.max(x.age??-1,y.age??-1);
+      if(age>maxEntryAgeMs/1000){tooOld++;continue;}
+      if(age>600)extended++;
       // Hints affect queue priority only. Chain time, mode and MCAP are
       // independently verified again before any simulated order.
       entries.push({mint,age:x.age??y.age,cap:Math.max(x.cap,y.cap)});
     }
-    entries.sort((x,y)=>Number(y.age>=60)-Number(x.age>=60)||y.cap-x.cap);
-    return {both:common.length,entries,expiresAt:Math.min(a.ts,b.ts)+ttl};
+    entries.sort((x,y)=>Number(y.age>=60)-Number(x.age>=60)||
+      Number(inWatchBand(y.cap))-Number(inWatchBand(x.cap))||y.cap-x.cap);
+    // Board-only diagnostic. Single-list candidates are never enqueued.
+    const eligible=x=>!x.graduated&&x.age>=60&&x.age<=maxEntryAgeMs/1000&&x.cap>=entryFloorUsd;
+    const single=(a,b)=>[...a.hints].filter(([m,x])=>!b.mints.has(m)&&eligible(x)).length;
+    const counts={moversOnly:single(a,b),trendingOnly:single(b,a),both:entries.filter(eligible).length};
+    return {both:common.length,entries,graduates,graduated:graduates.length,tooOld,extended,counts,expiresAt:Math.min(a.ts,b.ts)+ttl};
   }
   async diagnostic(){
     const a=await this.read('movers'),b=a&&await this.read('trending');
@@ -136,7 +147,11 @@ export class BoardScan {
     this.pending=b.discover().then(info=>{
       if(!info){this.stats.errors++;return;}
       this.stats.scans++;
+      this.stats.counts=info.counts;
       this.stats.common=info.both;
+      this.stats.graduated=info.graduated;
+      this.stats.tooOld=info.tooOld;
+      this.stats.extended=info.extended;
       this.stats.shortlist=info.entries.length;
       this.stats.queued+=this.onScan(info);
     }).finally(()=>{this.pending=null;});

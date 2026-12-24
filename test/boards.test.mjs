@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {BoardScan,Boards,boardStatus,parseBoard} from '../src/boards.mjs';
 import {encode58} from '../src/forensics.mjs';
 import {feeAssumptions} from '../src/live-data.mjs';
-import {restoreJournal,screenBoards,CandidateQueue,heldSchedule,parkDue} from '../src/paper-live.mjs';
+import {restoreJournal,screenBoards,CandidateQueue,heldSchedule,parkDue,revisit} from '../src/paper-live.mjs';
 import {formatLab,formatPaperTrade} from '../src/report-tr.mjs';
 import {Lab} from '../src/lab.mjs';
 const mint=encode58(Buffer.alloc(32,3)),other=encode58(Buffer.alloc(32,4));
@@ -187,7 +187,7 @@ test('recovery requires a fresh pair of prices and real reserves, even if delist
 test('board-first discovery works without stream, keeps exact intersection, ranks hints and expires',async()=>{
   let now=ts;
   const entry=(m,fields)=>({m,c:'solana:mainnet',lp:'pump',...fields});
-  const rows=[entry(mint,{mc:15000,age:91}),entry(other,{age:150,mc:30000}),entry(third,{age:601}),
+  const rows=[entry(mint,{mc:15000,age:91}),entry(other,{age:150,mc:30000}),entry(third,{age:3601}),
     entry(encode58(Buffer.alloc(32,6)),{gd:ts})];
   const b=new Boards({key,clock:()=>now,request:async url=>url.includes('movers')?
     Response.json(body('movers',[...rows,entry(encode58(Buffer.alloc(32,7)))])):Response.json(body('trending',rows))});
@@ -197,9 +197,9 @@ test('board-first discovery works without stream, keeps exact intersection, rank
   const scan=new BoardScan(b,ts+86400000,info=>q.offerBoard(info,now,new Set(),new Map()));
   await Promise.all([scan.refresh(),scan.refresh(),scan.check(mint)]);
   assert.equal(b.calls,2);
-  assert.deepEqual(scan.stats,{scans:1,errors:0,common:4,shortlist:2,queued:2});
-  assert.equal(q.next(ts).signature,sig);
+  assert.deepEqual(scan.stats,{scans:1,errors:0,common:4,shortlist:2,queued:2,graduated:1,tooOld:1,extended:0,counts:{moversOnly:0,trendingOnly:0,both:2}});
   const c=q.next(ts);assert.equal(c.mint,mint);assert.equal(c.signature,undefined);
+  assert.equal(q.next(ts).signature,sig);
   assert.equal(q.next(ts),null);
   const x=point(0);await screenBoards(x,scan,false,false,()=>ts);
   const log={type:'paper-board-scan',ts,common:4,shortlist:2,queued:2};
@@ -226,4 +226,117 @@ test('scheduled scan preserves quota and does not authorize entries when a board
   assert.equal(b.calls,1198);
   now+=3600000;await scan.refresh();assert.equal(b.calls,1200);
   now+=70000;assert.equal(await scan.check(mint),null);assert.equal(b.calls,1200);
+});
+
+function v115(ageMs,upper=.7,share=.49,sec=0){
+  const x=point(sec,mint,{ageMs},115);
+  x.snapshot.risk.top10Share=upper;
+  if(share!==null)x.research.distribution={share};
+  return x;
+}
+test('V1.15 inclusive entry limits for five accounts and no extra relaxation',()=>{
+  for(const [age,upper,measured,allowed] of [
+    [59999,.7,.49,false],[60000,.7,.49,true],[3600000,.7,.49,true],[3600001,.7,.49,false],
+    [1800000,.7,.490001,false],[1850000,.49,null,true],[1850000,.490001,null,false],
+    [1800000,.7,null,false],[1800000,null,null,false],[1800000,.7,.42,true]
+  ]){
+    const s=restoreJournal([header,v115(age,upper,measured)]);
+    assert.equal(accounts(s).length,5);
+    assert.ok(accounts(s).every(e=>e.positions.has(mint)===allowed),JSON.stringify([age,upper,measured]));
+    assert.equal(s.current.buys.Pilot??0,allowed?1:0);
+  }
+  for(const fields of [{vSol:99},{mevRisk:true},{mayhem:true},{migrated:true},{adverseMove:.08}]){
+    const r=v115(1500000);
+    Object.assign(r.snapshot,fields);
+    assert.ok(accounts(restoreJournal([header,r])).every(e=>e.positions.size===0));
+  }
+  const x=v115(1800000);
+  x.research.boards=proof(true,false);
+  assert.ok(accounts(restoreJournal([header,x])).every(e=>!e.positions.size));
+});
+test('V1.15 replay leaves historical windows, risk rules and positions intact',()=>{
+  for(const r of [point(0,mint,{ageMs:610000}),point()]){
+    r.snapshot.risk.top10Share=.41;
+    assert.ok(accounts(restoreJournal([header,r])).every(e=>!e.positions.size));
+  }
+  const old=point();old.snapshot.risk.top10Share=.3;
+  const next=v115(100000,.45,.45,10);
+  const s=restoreJournal([header,old,next]);
+  assert.ok(accounts(s).every(e=>e.closed[0]?.reason==='risk exit'));
+  assert.equal(s.current.buys.Pilot,undefined);assert.equal(s.summary.buys.Pilot,1);
+  assert.throws(()=>restoreJournal([header,old,next,point(20)]),/V1.15/);
+  const modern=[header,v115(3598000),v115(3606000,.7,.49,8)];
+  const state=restoreJournal(modern);
+  assert.ok(accounts(state).every(e=>e.positions.has(mint)));
+  const exit=v115(3610000,.7,.490001,12);delete exit.research.boards;
+  assert.ok(accounts(restoreJournal([...modern,exit])).every(e=>e.closed[0]?.reason==='risk exit'));
+});
+test('V1.15 entry age is checked again after network wait and prior to requeue',async()=>{
+  const x=v115(3599999);
+  await screenBoards(x,{check:async()=>proof()},false,false,()=>ts+2);
+  assert.equal(x.snapshot.ageMs,3600001);
+  assert.ok(accounts(restoreJournal([header,x])).every(e=>!e.positions.size));
+  const q=new CandidateQueue();
+  q.requeue({mint,receivedAt:ts-900000,createdAt:ts-1200000},ts);
+  assert.equal(q.next(ts).mint,mint);
+  q.requeue({mint,receivedAt:ts,createdAt:ts-3600001},ts);
+  assert.equal(q.next(ts),null);
+});
+test('V1.15 counts non-overlapping board exclusions and single-list candidates without enabling them',async()=>{
+  const row=(i,age,gd=0,mc=11000)=>({m:encode58(Buffer.alloc(32,i)),c:'solana:mainnet',lp:'pump',age,gd,mc});
+  const common=[row(1,601),row(2,3600),row(3,3601),row(4,8000,ts),row(5,59)];
+  const b=new Boards({key,clock:()=>ts,request:async url=>url.includes('movers')?
+    Response.json(body('movers',[...common,row(6,65),row(7,180,0,10999)])):
+    Response.json(body('trending',[...common,row(8,300),row(9,3601)]))});
+  const info=await b.discover();
+  assert.equal(b.calls,2);
+  assert.deepEqual(info.counts,{both:2,moversOnly:1,trendingOnly:1});
+  assert.deepEqual([info.both,info.graduated,info.tooOld,info.extended,info.entries.length],[5,1,1,2,3]);
+  const q=new CandidateQueue();
+  assert.equal(q.offerBoard(info,ts,new Set(),new Map()),3);
+  assert.ok([...q.direct.keys()].every(m=>common.some(x=>x.m===m)));
+  const scan={type:'paper-board-scan',version:115,ts,common:5,graduated:1,tooOld:1,extended:2,shortlist:3,queued:3,counts:info.counts,graduates:info.graduates};
+  const state=restoreJournal([header,scan]);
+  assert.equal(state.current.extended,2);
+  assert.throws(()=>restoreJournal([header,{...scan,graduated:2}]),/V1.15/);
+  assert.throws(()=>restoreJournal([header,scan,point(1)]),/V1.15/);
+});
+
+test('26 common above floor with 21 graduates and five older than an hour yield zero candidates',async()=>{
+  const rows=Array.from({length:26},(_,i)=>({m:encode58(Buffer.alloc(32,i+1)),c:'solana:mainnet',lp:'pump',mc:12000,age:i<21?150:4000,gd:i<21?ts:0}));
+  const b=new Boards({key,clock:()=>ts,request:async url=>Response.json(body(url.includes('movers')?'movers':'trending',rows))});
+  const info=await b.discover();
+  assert.deepEqual([info.both,info.graduated,info.tooOld,info.entries.length],[26,21,5,0]);
+  assert.equal(new CandidateQueue().offerBoard(info,ts,new Set(),new Map()),0);
+});
+
+test('10–20k study requires earlier fresh SOL curve sample; completion is deduplicated, never backfilled',()=>{
+  const scan={type:'paper-board-scan',version:115,ts:ts+1000,common:1,graduated:1,tooOld:0,extended:0,shortlist:0,queued:0,
+    counts:{both:0,moversOnly:0,trendingOnly:0},graduates:[mint]};
+  const old=point();old.research.boards=proof(true,false);
+  const s=restoreJournal([header,old,scan,scan]);
+  assert.deepEqual(s.watch.report(),{band:1,matched:1,completed:1,bought:0,outside:1,unavailable:0});
+  assert.equal(restoreJournal([header,scan,v115(90000,.7,.42,2)]).watch.report().matched,0);
+  const good=v115(120000);
+  assert.equal(restoreJournal([header,good,scan]).watch.report().bought,1);
+  for(const fields of [{vSol:90},{vSol:190},{quoteTs:ts-31000},{migrated:true},{mayhem:true}]){
+    assert.equal(restoreJournal([header,point(0,mint,fields),scan]).watch.report().matched,0);
+  }
+  const low=v115(120000);low.snapshot.vSol=95;
+  const watch=restoreJournal([header,low,scan]).watch.report();
+  assert.equal(watch.matched,1);assert.equal(watch.bought,0);
+});
+test('10–20k priority hint replaces only unverified pending samples and never carries an order price',()=>{
+  const q=new CandidateQueue(1),signature=encode58(Buffer.alloc(64,1));
+  q.offer({txType:'create',mint:other,signature},ts);
+  assert.ok(q.offer({txType:'create',mint,signature,marketCapSol:200},ts,60));
+  assert.equal(q.next(ts+44999),null);
+  const candidate=q.next(ts+45000);
+  assert.equal(candidate.mint,mint);assert.equal(candidate.marketCapSol,undefined);
+  const r=v115(100000);
+  const a=revisit({...candidate,createdAt:ts-100000},r.snapshot,ts,r.research.supply,'outside');
+  assert.equal(a.due,ts+62000);
+  assert.equal(revisit(a,r.snapshot,ts+63000,r.research.supply,'outside'),null);
+  const fast=revisit(candidate,r.snapshot,ts,r.research.supply);
+  assert.equal(fast.bandReview,true);assert.equal(revisit(fast,r.snapshot,ts+2000,r.research.supply).bandReview,false);
 });

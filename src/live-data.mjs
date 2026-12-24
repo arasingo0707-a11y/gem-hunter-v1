@@ -1,4 +1,5 @@
 // Verified live inputs for a read-only, bounded paper pilot. No signing or trade API.
+import {maxEntryAgeMs,liveVersion} from './entry-policy.mjs';
 import {PUMP,SYSTEM,decode58,encode58,pubkey,RpcReader} from './forensics.mjs';
 const TOKEN='TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
 const TOKEN22='TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
@@ -85,7 +86,7 @@ export function decodeState(candidate,accounts){
   if(![0,1].includes(complete)||![SYSTEM,WSOL].includes(quote)||rt>vaultTokens||!vt||!vs||!pubkey(creator))return null;
   // Upper bound, not a holder ranking: all supply outside the verified curve token account
   // could theoretically be controlled by one entity. Public largest-accounts RPC is disabled.
-  const upper=Number((supply-vaultTokens)*1000000n/supply+1n)/1e6;
+  const upper=Number(((supply-vaultTokens)*1000000n+supply-1n)/supply)/1e6;
   return {vSol:Number(vs)/1e9,vToken:Number(vt)/10**dec,realSol:Number(rs)/1e9,realToken:Number(rt)/10**dec,
     migrated:complete===1,mayhem,creator,decimals:dec,supply:Number(supply)/10**dec,top10Upper:Math.min(1,upper),
     risk:{mintAuthorityDisabled:m.readUInt32LE(0)===0,freezeAuthorityDisabled:m.readUInt32LE(46)===0,supportedTokenProgram:true,top10Share:Math.min(1,upper)}};
@@ -211,7 +212,7 @@ export async function boardCreation(reader,mint,now){
   }
   for(const sig of oldest.reverse()){
     const v=verifiedCreation(await reader.transaction(sig),sig,mint);
-    if(v&&v.createdAt>0&&v.createdAt<=now&&now-v.createdAt<=600000)return v;
+    if(v&&v.createdAt>0&&v.createdAt<=now&&now-v.createdAt<=maxEntryAgeMs)return v;
   }
   return null;
 }
@@ -228,7 +229,7 @@ export async function observeCandidate(candidate,price,previous,{reader=new RpcR
     if(verified.mayhemDetected&&!held)return {status:'mayhem-excluded'};
     candidate={...candidate,...verified};
   }
-  if(candidate.fromBoard&&!held&&(candidate.createdAt>started||started-candidate.createdAt>600000))
+  if(candidate.fromBoard&&!held&&(candidate.createdAt>started||started-candidate.createdAt>maxEntryAgeMs))
     return {status:'outside-entry-window'};
   if(![8,16].includes(limit))throw Error('Invalid sample limit');
   const page=await signatureWindow(reader,candidate.curve,limit,started);
@@ -275,7 +276,7 @@ export async function observeCandidate(candidate,price,previous,{reader=new RpcR
   const adverse=volatility;
   const observedMevProxy=activity.complete&&volatility!==null?volatility>.10||activity.sellSol>activity.buySol*2:null;
   return {status:'snapshot',candidate,activityComplete:activity.complete,
-    research:{version:114,creator:state.creator,supply:state.supply,expanded:page.limit===28,historyIssue:activity.issue??null,
+    research:{version:liveVersion,creator:state.creator,supply:state.supply,expanded:page.limit===28,historyIssue:activity.issue??null,
       comparison:move!==null?'ready':previous?'expired':'first',distribution:owners,censusUnavailable,trades:activity.complete?activity.trades:null},marker:{ts,spot},
     snapshot:{type:'snapshot',source:'observed-snapshot',mint:candidate.mint,ts,quoteTs,
       venue:'pump-sol-curve',mayhem:state.mayhem,migrated:state.migrated,sameCreationBlock:res.context.slot<=candidate.slot,

@@ -33,8 +33,8 @@ export function explainSkip(s,decision,config,measured,history){
     check(risk.supportedTokenProgram,'program');
     if(!Number.isFinite(risk.top10Share)||risk.top10Share<0||risk.top10Share>1)unknown.push('share');
     else if(risk.top10Share>config.maxTop10Share){
-      if(measured)observed.push('top10');
-      else unknown.push('upper');
+      if(measured)observed.push(config.maxTop10Share===.49?'top10v115':'top10');
+      else unknown.push(config.maxTop10Share===.49?'upperv115':'upper');
     }
     if(risk.creatorDump===true)observed.push('creator');
     else if(risk.creatorDump!==false&&!(config.hunter&&risk.creatorDump==null&&!s.activity))unknown.push(history||'history');

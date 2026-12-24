@@ -1,16 +1,30 @@
-# GEM Hunter V1.14 | Ortak liste taraması ve ayrı pozisyon takibi
+# GEM Hunter V1.15 | Ortak liste taraması ve ayrı pozisyon takibi
 
 Yalnızca simülasyon çalışır. Program emir göndermez, özel anahtar istemez ve ücretli veri akışı açmaz. Güncelleme mevcut yedi günlük pilotun başlangıç ve bitiş tarihlerini, bakiyelerini ve işlem geçmişini korur.
 
-## V1.13 kullanıyorsanız
+## V1.15 giriş kuralları
+
+Beş sanal hesap yeni alımlar için oluşturma işleminden itibaren 1–60 dakikayı kabul eder. Tam 60 dakika kabul edilir. Bir saat dolması satış emri oluşturmaz. Doğrulanmış eğri kasası hariç en büyük on cüzdanın toplam payı en fazla %49 olabilir. Bu ölçüm farklı cüzdanların aynı kişiye ait olduğunu tespit edemez.
+
+Sahip dağılımı doğrulanamadığında kasa dışındaki arzın üst sınırı kullanılır. Bu sınır %49 üzerinde kalırsa alım yapılmaz. İki liste, 11.000 $ MCAP, Mayhem dışlama, bağımsız bağlam kontrolleri ve %7 kayma kuralları korunur. Eski işlemler kendi kurallarıyla yüklenir. Açık pozisyonlar alındıkları dönemin yoğunlaşma sınırını korur.
+
+Kısa rapor, tamamlanmış eğrileri önce ayırır. Kalan adreslerden bir saati geçenleri ve ön seçime giren 10–60 dakikalık adayları ayrı sayar. Sayılar liste verisine dayanır, aynı coin tekrar sayılabilir. Alım için yaş ayrıca zincirden doğrulanır. Son taramada listeye göre 1–60 dakika yaşında, en az 11.000 $ ve eğrisi açık görünen tek liste ve ortak liste adresleri ayrıca sayılır. Tek listede kalanlar alım kuyruğuna girmez. Bu sayım ek API isteği kullanmaz.
+
+### 10–20 bin $ erken izleme
+
+Listeden gelen adaylarda giriş yaşına ulaşmış coinler arasında 10–20 bin $ tahmini öncelik alır. Yeni coin akışında SOL cinsinden piyasa değeri varsa güncel SOL fiyatıyla tahmini bu aralıkta olan adaylar öncelikli incelenir. Bu tahmin alım başlatmaz. Aralıkta doğrulanan aday için bir hızlı tekrar planlanır. Liste dışında kalmışsa mevcut listenin süresi geçtikten sonra bir kez daha kontrol için sıraya alınabilir. Kota ve kuyruk sınırları geçerlidir. İzleme tabanı 10.000 $, sanal alım tabanı 11.000 $ kalır. 20.000 $ üzeri için yeni bir yasak yoktur.
+
+Bot V1.15 ile iki listede birlikte görülen ve tamamlanmış işareti taşıyan adresleri günlüğe kaydeder. Bir adres ilk kez bu şekilde görüldüğünde daha önce kaydedilen taze, Mayhem dışı, açık eğri gözlemleriyle eşleştirilir. 10–20 bin $ aralığında görülenler ve o aralıkta GEM Avcısı tarafından alınanlar ayrı sayılır. Alınmayanlarda liste dışı ve teyitsiz retler örtüşebilir. Bu, tüm piyasanın tarandığını veya kazanç elde edilebileceğini göstermez. V1.14 liste taramalarında tamamlanan adresler saklanmadığı için eski taramaların eşleşmesi geriye dönük kurulamaz.
+
+## V1.14 kullanıyorsanız
 
 Çalışan pilotun sunucusunda tek komut yeterli.
 
 ```sh
-cd ~/gem-hunter-v1 && git pull --ff-only origin main && sh upgrade-v114.sh
+cd ~/gem-hunter-v1 && git pull --ff-only origin main && sh upgrade-v115.sh
 ```
 
-Geçerli biçimde kayıtlı PumpFomo anahtarı korunur. Başlangıçta otomatik kısa rapor alınır. Sonradan tekrar görmek için `docker exec gem-hunter-v1-gem-hunter-1 npm run paper:brief` çalıştırın. Rapor dosyadan okunur. Tarama ve alım sayıları V1.14 dönemine, pozisyonlar tüm döneme aittir. Bir adres farklı taramalarda tekrar sayılabilir. İlk tarama henüz bitmemiş olabilir.
+Geçerli biçimde kayıtlı PumpFomo anahtarı korunur. Başlangıçta otomatik kısa rapor alınır. Sonradan tekrar görmek için `docker exec gem-hunter-v1-gem-hunter-1 npm run paper:brief` çalıştırın. Rapor dosyadan okunur. Tarama ve alım sayıları V1.15 dönemine, pozisyonlar tüm döneme aittir. Bir adres farklı taramalarda tekrar sayılabilir. İlk tarama henüz bitmemiş olabilir.
 
 ### Satış fiyatı alınamazsa
 
@@ -24,11 +38,11 @@ Beş hesapta da geçerli bir tam satış fiyatının ilk alınamadığı andan i
 
 1. [PumpFomo](https://pumpfomo.com/signin) üzerinden Telegram ile giriş yapın. Ücretsiz planda kalın. Cüzdan, para yatırma veya abonelik gerekmez.
 2. Panelde yeni bir API anahtarı oluşturun. Yalnızca `read:pump` yetkisini seçin. Anahtarı güvenle saklayın, sohbet veya ekran görüntüsünde paylaşmayın. [Anahtar bilgileri](https://pumpfomo.com/docs/account-keys-create)
-3. Çalışan pilotun sunucusunda `cd ~/gem-hunter-v1 && git pull --ff-only origin main && sh upgrade-v114.sh` çalıştırın.
+3. Çalışan pilotun sunucusunda `cd ~/gem-hunter-v1 && git pull --ff-only origin main && sh upgrade-v115.sh` çalıştırın.
 4. Terminal anahtarı istediğinde yapıştırıp Enter tuşuna basın. Girdi görünmez. Değer sunucudaki `.env` dosyasında kalır. Boş Enter mevcut ayarı korur. Geçersiz biçimde yükseltme başlamaz.
-5. `Listeler okundu` ve ardından `V1.14 açıldı` satırlarını kontrol edin. Görülen ortak sayı, o andaki iki listede de bulunan Solana Pump adreslerinin sayısıdır. Sıfır olabilir. Liste isteği başarısız olsa bile V1.14 kurulabilir. Listeler doğrulanamazsa yeni sanal alım olmaz. Anahtarı değiştirmek için proje klasöründe `sh upgrade-v114.sh --key` çalıştırılabilir.
+5. `Listeler okundu` ve ardından `V1.15 açıldı` satırlarını kontrol edin. Görülen ortak sayı, o andaki iki listede de bulunan Solana Pump adreslerinin sayısıdır. Sıfır olabilir. Liste isteği başarısız olsa bile V1.15 kurulabilir. Listeler doğrulanamazsa yeni sanal alım olmaz. Anahtarı değiştirmek için proje klasöründe `sh upgrade-v115.sh --key` çalıştırılabilir.
 
-Beş sanal hesapta alım için aynı Solana mint adresi hem Hareketliler (Movers) hem Popülerler (Trending) listesinde bulunmalıdır. [Pump.fun Explore](https://pump.fun/explore) verisi için [bağımsız PumpFomo liste servisi](https://pumpfomo.com/docs/pump-board) kullanılır. Bot, PumpPortal yeni coin örneklemesine ek olarak iki listenin ortak adreslerini öncelikli kuyruğa alır. Listede mezun olmuş veya on dakikadan eski görünen adresleri atlar. Liste yaşı ve piyasa değeri ön seçim içindir. Akıştan imza alınamadıysa en fazla iki sayfa Solana işlem imzası taranır. Oluşturma işlemi, Pump programı ve adres doğrulanamazsa adayla işlem yapılmaz. 60–600 saniye aralığı, 11.000 $ MCAP, Mayhem ve mevcut risk kuralları korunur. Bu şartların birleşimi hiç alım üretmeyebilir.
+Beş sanal hesapta alım için aynı Solana mint adresi hem Hareketliler (Movers) hem Popülerler (Trending) listesinde bulunmalıdır. [Pump.fun Explore](https://pump.fun/explore) verisi için [bağımsız PumpFomo liste servisi](https://pumpfomo.com/docs/pump-board) kullanılır. Bot, PumpPortal yeni coin örneklemesine ek olarak iki listenin ortak adreslerini öncelikli kuyruğa alır. Listede mezun olmuş veya bir saatten eski görünen adresleri atlar. Liste yaşı ve piyasa değeri ön seçim içindir. Akıştan imza alınamadıysa en fazla iki sayfa Solana işlem imzası taranır. Oluşturma işlemi, Pump programı ve adres doğrulanamazsa adayla işlem yapılmaz. 1–60 dakika aralığı, 11.000 $ MCAP, Mayhem ve mevcut risk kuralları korunur. Bu şartların birleşimi hiç alım üretmeyebilir.
 
 İlk otomatik tarama açılışta yapılır. Sonrasında iki liste için hedef aralık 20 dakikadır. Kalan kota azaldığında süre uzayabilir. Kota elverdiğinde giriş süresi ve MCAP koşullarını geçen adaylar ek tarama başlatabilir. Sınırlı sürede tüm ortak adresler incelenemeyebilir ve kısa hareketler kaçabilir. Her iki liste için en fazla 60 saniyelik veri kabul edilir. Kanıt eksikse, kota dolarsa veya listeye erişilemezse yeni alım yoktur. Açık pozisyonların satışları listeye bağlı değildir. Önceki kayıtlar kendi kurallarıyla geri yüklenir. Raporun liste sayaçları V1.13 ve sonraki giriş kontrollerini gösterir. Aynı coin birden fazla kez sayılabilir.
 
@@ -46,9 +60,9 @@ Saatlik raporun MCAP satırı V1.12 ve sonraki sürümleri kapsar. Sayım, zaman
 
 Yeni hesap, modunun standart olduğu doğrulanmış ilk V1.11 veya sonraki sürüm gözleminde 1.000 $ karşılığı sanal SOL ile başlar. İlk pilot, Mevcut, Dengeli ve Agresif hesapları kendi kurallarıyla devam eder. Açık pozisyonlar takipte önceliklidir. Bu yüzden yeni alımlar yeni coin taramasını yavaşlatabilir.
 
-- **Giriş** için en az 0,25 SOL gerçek rezerv gerekir. Coin 60–600 saniye yaşında olmalıdır. Her coin için tek sanal alım, alım başına 10 $ artı sabit giderler ve aynı anda en fazla iki aktif pozisyon sınırı vardır. Puan eşiği ve fiyatın %30 yükseleceği senaryoya dayalı koşul bu hesapta kullanılmaz. Sosyal medya bilgisi giriş şartı değildir. V1.12 ile bu hesapta da 11.000 $ alt sınırı geçerlidir.
+- **Giriş** için en az 0,25 SOL gerçek rezerv gerekir. Coin 1–60 dakika yaşında olmalıdır. Her coin için tek sanal alım, alım başına 10 $ artı sabit giderler ve aynı anda en fazla iki aktif pozisyon sınırı vardır. Puan eşiği ve fiyatın %30 yükseleceği senaryoya dayalı koşul bu hesapta kullanılmaz. Sosyal medya bilgisi giriş şartı değildir. V1.12 ile bu hesapta da 11.000 $ alt sınırı geçerlidir.
 - **Eksik kanıt** kabul edildiğinde alım işaretlenir. Eksik işlem geçmişinde kurucu satışı ve olumsuz akış gözden kaçabilir. Yalnızca ilk karşılaştırmada hareket bilinmiyorsa maliyet hesabı için %2 varsayılır. Süresi dolmuş kıyas ve çıkışlar için bu varsayım kullanılmaz. Yeni satış fiyatı hesaplanamazsa pozisyon açık ve fiyatsız kalır, değeri sıfır sayılır.
-- **Korunan kontroller** arasında Mayhem ve belirsiz modun elenmesi, yetkiler, gözlenen kurucu satışı ve olumsuz akış, ilk 10 payı veya üst sınırı için %35 sınırı, taze veri, bağlam riski, zarar limitleri ve işlem başına %7 kayma tavanı bulunur. Alımdan hemen sonra satış hem güncel hem de alımla değişecek rezervlerde hesaplanır. İki tahminden birinde satış yapılamazsa veya masraflar dahil tahmini kayıp %15'i aşarsa alım yapılmaz. Bu kontrol sonraki satışın gerçekleşmesini garanti etmez.
+- **Korunan kontroller** arasında Mayhem ve belirsiz modun elenmesi, yetkiler, gözlenen kurucu satışı ve olumsuz akış, ilk 10 payı veya üst sınırı için %49 sınırı, taze veri, bağlam riski, zarar limitleri ve işlem başına %7 kayma tavanı bulunur. Alımdan hemen sonra satış hem güncel hem de alımla değişecek rezervlerde hesaplanır. İki tahminden birinde satış yapılamazsa veya masraflar dahil tahmini kayıp %15'i aşarsa alım yapılmaz. Bu kontrol sonraki satışın gerçekleşmesini garanti etmez.
 - **Çıkış** için mevcut risk, zarar, takip ve kâr kuralları çalışır. Üç dakika dolduğunda ilk geçerli satış fiyatında kalan pozisyon için çıkış denenir. Sonraki fiyatlar gözlenen rezervlere dayanır. Sanal alımın eklediği SOL sonraki ölçümlere taşınmaz.
 - **Sonuçlar** Telegram bildirimlerinde ve durum raporunda görünür. Alım anında geçmişi eksik ve tam olan gruplar ayrı gösterilir. Kârlı sayısı ve grup net sonucu yalnız tamamen kapanmış pozisyonların tüm satışlarını içerir. Toplam portföy değişimi açık pozisyonları da içerir. 10–20 bin $ piyasa değeri aralığındaki alımlar ayrıca sayılır.
 
@@ -68,7 +82,7 @@ Teknik kaynaklar [Pump hesap şeması](https://github.com/pump-fun/pump-public-d
 Sunucuda proje klasöründen çalıştırın.
 
 ```sh
-git pull --ff-only origin main && sh upgrade-v114.sh
+git pull --ff-only origin main && sh upgrade-v115.sh
 ```
 
 Komut imajı oluşturur, mevcut kayıtları kontrol eder ve liste erişimini sınar. Sonra pilotu kısa süre durdurur, ana dizininizde gem-hunter-backup ile başlayan özel bir klasöre günlük yedeği alır ve aynı veri biriminden yeniden başlatır. Bu sırada Telegram durdurma mesajı gelebilir. Eski ve yeni botu aynı anda açmayın. Hata olursa kayıtları, .env dosyasını ve kilidi silmeyin. Durumu kontrol etmek için aşağıdaki komutları kullanın.
@@ -95,7 +109,7 @@ Araştırmada V1.10 ile doğrulanan gözlemler kullanılır. Eski sürümlerde e
 Her grupta coin başına tek başlangıç fiyatı saklanır. Bir coin birkaç grupta bulunabilir. Grupların sayılarını toplamayın.
 
 - **İlk 120 saniye** içinde alınan ilk geçerli gözlem, işlem geçmişi eksik olsa bile sayılır.
-- **15–20 bin dolar** aralığına ilk 10 dakikada denk gelen ilk geçerli gözlem alınır. Tahmini MCAP, SOL cinsinden anlık token fiyatının toplam arz ve SOL/USD kuru ile çarpımıdır. İki gözlem arasında atlanan fiyatlar tahmin edilmez.
+- **15–20 bin dolar** aralığına V1.15 ile ilk 60 dakikada denk gelen ilk geçerli gözlem alınır. Tahmini MCAP, SOL cinsinden anlık token fiyatının toplam arz ve SOL/USD kuru ile çarpımıdır. İki gözlem arasında atlanan fiyatlar tahmin edilmez.
 - **İlk erken alıcı grubu** ilk 120 saniyede karşılaşılan, bir dakikalık işlem verisi tam olan ve kurucu dışında en az bir doğrulanan alıcı içeren ilk gözlemdir. Aynı adres bir kez sayılır. Alım anındaki gerçekleşmiş maliyet bilinmez. Fiyat referansı grubun gözlendiği andır.
 
 Yalnızca Pump SOL eğrisinde, oluşturma bloğundan sonraki en fazla 30 saniyelik fiyatlar kullanılır. Başlangıçtan sonraki altı dakikada örneklenen 2x, 5x, 10x ve 50x seviyeleri iç içedir. Sonuç için 3–6 dakika arasındaki ilk geçerli fiyatın başlangıç fiyatına oranı sabitlenir. Bir coin önce 2x görüp ölçüm anında başlangıcın altına inebilir veya en az %20 düşüp başlangıca dönebilir. Sonuçtan sonra gelen fiyatlar bu iki sınıfı değiştirmez. Tüm oranlar SOL cinsindendir. Ölçülemeyen sonuçlar ayrı tutulur. Yoğun işlem gören coinlerde veri kesintileri, kısa izleme süresi ve PumpSwap geçişi sonuçları yanlı hale getirebilir.
@@ -133,7 +147,7 @@ Teknik kaynaklar [Solana işlem geçmişi](https://solana.com/docs/rpc/http/gets
 | Dengeli | 2 | 65 | 15 USD |
 | Agresif | 1 | 60 | 10 USD |
 
-Her hesap aynı anda en fazla iki aktif pozisyon taşır. Fiyat kayması sınırı %7, ilk on sahip için eşik %35. Satış kapasitesi, tahmini masraflar, eksik veya eski veri ve zarar sınırları korunur. Telegram raporunun ilk bölümü ilk pilotu, ikinci bölümü güncelleme sonrası üç hesabı gösterir. Bunların bakiyelerini toplamayın. Mevcut profili de yeni dağılım ve cüzdan verilerini kullanır. Kıyaslamada birkaç parametre birlikte değişir. Sonuç farkı tek başına bir değişkene bağlanamaz.
+Her hesap aynı anda en fazla iki aktif pozisyon taşır. Fiyat kayması sınırı %7, ilk on sahip için eşik %49. Satış kapasitesi, tahmini masraflar, eksik veya eski veri ve zarar sınırları korunur. Telegram raporunun ilk bölümü ilk pilotu, ikinci bölümü güncelleme sonrası üç hesabı gösterir. Bunların bakiyelerini toplamayın. Mevcut profili de yeni dağılım ve cüzdan verilerini kullanır. Kıyaslamada birkaç parametre birlikte değişir. Sonuç farkı tek başına bir değişkene bağlanamaz.
 
 - **Veri toplama** Tek ücretsiz yeni token bağlantısı kullanılır. Yeni coin kuyruğu altı aday alır. Ortak adresler ve gecikmeli takipler ayrı kuyruklara girer. 12 saniyelik tarama hedefi, gerektiğinde 28 imzaya kadar inceleme ve açık pozisyonlar için dönüşümlü öncelik vardır. RPC sınırlaması ve hatalar gerçek hızı etkiler. Başarısız bir gözlem, satış yapıldığı anlamına gelmez. Günlük dosyası 160 MiB sınırında durur.
 - **Dağılım** En az 1 SOL olan uygun eğrilerde Solana getProgramAccounts ile mint filtresi uygulanır. En fazla 5.000 hesapta aynı sahip adresinin bakiyeleri toplanır. Doğrulanan eğri kasası sıralama dışında tutulur. Toplam arz, kasa ve yakın finalized slot kontrol edilir. Tek kişi birden fazla adrese sahip olabilir. Servis yanıt vermezse on dakika beklenir. Eksik veya tutarsız veride kasa dışındaki tüm arzı kapsayan ihtiyatlı üst sınır korunur.
@@ -283,7 +297,7 @@ Node.js güncel 22.x ile VPS dışında: npm run paper:live -- --check ayar kont
 
 ### Pilotun kapsamı
 
-- Yeni token akışı ücretsiz PumpPortal subscribeNewToken. En çok üç bekleyen candidate ve iki açık sanal pozisyon; yaklaşık 20 saniyelik sıralı örneklem, yaratılış işlemine finalized olabilmesi için en az 45 saniye, en çok 10 dakika yeni giriş penceresi. Akışın tamamı değil.
+- Yeni token akışı ücretsiz PumpPortal subscribeNewToken. En çok üç bekleyen candidate ve iki açık sanal pozisyon; yaklaşık 20 saniyelik sıralı örneklem, yaratılış işlemine finalized olabilmesi için en az 45 saniye, en çok 60 dakika yeni giriş penceresi. Akışın tamamı değil.
 - Pump create/create_v2 işlemi exact mint + program + signer ile doğrulanır. Curve, mint, curve token vault aynı getMultipleAccounts çağrısında okunur; hesap sahibi ve state doğrulanır. Yalnız SOL quote bonding curve. SPL Token ve Token-2022 yalnız metadata pointer/metadata + immutable owner gibi açıkça izin verilen uzantılar; transfer fee/hook/unknown extension yok.
 - Top holders kamu RPC metodu kapalı olduğundan toplam arz eksi doğrulanmış curve vault bakiyesinin toplam arza oranı kullanılır. Bu, curve dışı arzın tamamının tek cüzdanda olabileceği varsayımıyla top-10 için **muhafazakâr üst sınır**, gerçek holder/cluster analizi değildir. Finalized block time en fazla 30sn eski olmalı (pilot engine). Gecikme ve volatilite buffer, %7 maksimum. Coinbase SOL/USD indicative spot ile başlangıç 1000 USD SOL karşılığı; fiyat güncellenemezse yeni işlem yok.
 - Yakın 8 curve signature içinden 60sn trade örneği; program ve mint, signer, base token ve SOL hareketi uyumlu tek buy/sell instruction. Eksik, parse edilemeyen, yeni oluşturulan ve pre-balance bulunmayan veya kırpılmış örnekte sinyal bilinmiyor, giriş yok. Başarılı cüzdan skorları için gerçek ücret dahil tarihsel kapanmış veri henüz otomatik toplanmaz; provenWallets=0. Creator dump ve MEV risk alanları sınırlı örnekleme dayalı proxy, gerçek ortak sahiplik veya MEV koruması değil. Birden fazla işlem veya hesap değişimi blok zamanı arasında kaçabilir.
