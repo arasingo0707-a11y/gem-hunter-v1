@@ -1,3 +1,4 @@
+import {execFileSync} from 'node:child_process';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
@@ -59,7 +60,7 @@ test('fail closed on expired, future, mismatched, malformed or unavailable respo
   assert.equal(boardStatus(old,mint,time),'unavailable');
   assert.equal(await b.check(mint),null);
 });
-test('all five ledgers reject a single board, no board, stale evidence and mint substitution',()=>{
+test('legacy V1.13 ledgers reject a single board, no board, stale evidence and mint substitution',()=>{
   for(const boards of [null,undefined,proof(false,false),proof(false,true),proof(true,false),{...proof(),mint:other},
      {...proof(),checkedAt:ts+1},{...proof(),movers:{found:true,ts:ts-60001}},proof(1,true)]){
     const r=row();r.research.boards=boards;
@@ -184,7 +185,7 @@ test('recovery requires a fresh pair of prices and real reserves, even if delist
   }
   assert.match(formatPaperTrade(mint,{action:'sell',reason:'recovered exit',pnlSol:-.01}),/Ayrı izlenen/);
 });
-test('board-first discovery works without stream, keeps exact intersection, ranks hints and expires',async()=>{
+test('board-first discovery works without stream, deduplicates the union, ranks hints and expires',async()=>{
   let now=ts;
   const entry=(m,fields)=>({m,c:'solana:mainnet',lp:'pump',...fields});
   const rows=[entry(mint,{mc:15000,age:91}),entry(other,{age:150,mc:30000}),entry(third,{age:3601}),
@@ -197,9 +198,10 @@ test('board-first discovery works without stream, keeps exact intersection, rank
   const scan=new BoardScan(b,ts+86400000,info=>q.offerBoard(info,now,new Set(),new Map()));
   await Promise.all([scan.refresh(),scan.refresh(),scan.check(mint)]);
   assert.equal(b.calls,2);
-  assert.deepEqual(scan.stats,{scans:1,errors:0,common:4,shortlist:2,queued:2,graduated:1,tooOld:1,extended:0,counts:{moversOnly:0,trendingOnly:0,both:2}});
+  assert.deepEqual(scan.stats,{scans:1,errors:0,total:5,common:4,shortlist:3,queued:3,graduated:1,tooOld:1,extended:0,counts:{moversOnly:0,trendingOnly:0,both:2}});
   const c=q.next(ts);assert.equal(c.mint,mint);assert.equal(c.signature,undefined);
   assert.equal(q.next(ts).signature,sig);
+  assert.equal(q.next(ts).mint,encode58(Buffer.alloc(32,7)));
   assert.equal(q.next(ts),null);
   const x=point(0);await screenBoards(x,scan,false,false,()=>ts);
   const log={type:'paper-board-scan',ts,common:4,shortlist:2,queued:2};
@@ -209,7 +211,7 @@ test('board-first discovery works without stream, keeps exact intersection, rank
     assert.ok(accounts(restoreJournal([header,z])).every(e=>!e.positions.size));
   }
   const info=await b.discover();q.offerBoard(info,now,new Set([other]),new Map());
-  assert.equal(q.direct.size,1);
+  assert.equal(q.direct.size,2);
   now+=60001;
   assert.equal(q.next(now),null);assert.equal(await scan.check(mint),null);
   assert.equal(b.calls,2);
@@ -243,7 +245,7 @@ test('V1.15 inclusive entry limits for five accounts and no extra relaxation',()
     const s=restoreJournal([header,v115(age,upper,measured)]);
     assert.equal(accounts(s).length,5);
     assert.ok(accounts(s).every(e=>e.positions.has(mint)===allowed),JSON.stringify([age,upper,measured]));
-    assert.equal(s.current.buys.Pilot??0,allowed?1:0);
+    assert.equal(s.previous.buys.Pilot??0,allowed?1:0);
   }
   for(const fields of [{vSol:99},{mevRisk:true},{mayhem:true},{migrated:true},{adverseMove:.08}]){
     const r=v115(1500000);
@@ -263,7 +265,7 @@ test('V1.15 replay leaves historical windows, risk rules and positions intact',(
   const next=v115(100000,.45,.45,10);
   const s=restoreJournal([header,old,next]);
   assert.ok(accounts(s).every(e=>e.closed[0]?.reason==='risk exit'));
-  assert.equal(s.current.buys.Pilot,undefined);assert.equal(s.summary.buys.Pilot,1);
+  assert.equal(s.previous.buys.Pilot,undefined);assert.equal(s.summary.buys.Pilot,1);
   assert.throws(()=>restoreJournal([header,old,next,point(20)]),/V1.15/);
   const modern=[header,v115(3598000),v115(3606000,.7,.49,8)];
   const state=restoreJournal(modern);
@@ -282,7 +284,7 @@ test('V1.15 entry age is checked again after network wait and prior to requeue',
   q.requeue({mint,receivedAt:ts,createdAt:ts-3600001},ts);
   assert.equal(q.next(ts),null);
 });
-test('V1.15 counts non-overlapping board exclusions and single-list candidates without enabling them',async()=>{
+test('V1.16 queues both single sources once and still reads V1.15 counts',async()=>{
   const row=(i,age,gd=0,mc=11000)=>({m:encode58(Buffer.alloc(32,i)),c:'solana:mainnet',lp:'pump',age,gd,mc});
   const common=[row(1,601),row(2,3600),row(3,3601),row(4,8000,ts),row(5,59)];
   const b=new Boards({key,clock:()=>ts,request:async url=>url.includes('movers')?
@@ -291,13 +293,14 @@ test('V1.15 counts non-overlapping board exclusions and single-list candidates w
   const info=await b.discover();
   assert.equal(b.calls,2);
   assert.deepEqual(info.counts,{both:2,moversOnly:1,trendingOnly:1});
-  assert.deepEqual([info.both,info.graduated,info.tooOld,info.extended,info.entries.length],[5,1,1,2,3]);
+  assert.deepEqual([info.both,info.graduated,info.tooOld,info.extended,info.entries.length],[5,1,2,2,6]);
   const q=new CandidateQueue();
-  assert.equal(q.offerBoard(info,ts,new Set(),new Map()),3);
-  assert.ok([...q.direct.keys()].every(m=>common.some(x=>x.m===m)));
+  assert.equal(q.offerBoard(info,ts,new Set(),new Map()),6);
+  assert.deepEqual(new Set(q.direct.keys()),new Set([1,2,5,6,7,8].map(i=>encode58(Buffer.alloc(32,i)))));
+  assert.equal(info.total,9);
   const scan={type:'paper-board-scan',version:115,ts,common:5,graduated:1,tooOld:1,extended:2,shortlist:3,queued:3,counts:info.counts,graduates:info.graduates};
   const state=restoreJournal([header,scan]);
-  assert.equal(state.current.extended,2);
+  assert.equal(state.previous.extended,2);
   assert.throws(()=>restoreJournal([header,{...scan,graduated:2}]),/V1.15/);
   assert.throws(()=>restoreJournal([header,scan,point(1)]),/V1.15/);
 });
@@ -339,4 +342,93 @@ test('10–20k priority hint replaces only unverified pending samples and never 
   assert.equal(revisit(a,r.snapshot,ts+63000,r.research.supply,'outside'),null);
   const fast=revisit(candidate,r.snapshot,ts,r.research.supply);
   assert.equal(fast.bandReview,true);assert.equal(revisit(fast,r.snapshot,ts+2000,r.research.supply).bandReview,false);
+});
+
+test('V1.16 either source reaches all five accounts, correct label and no backfill',async()=>{
+  for(const [a,b,source,label] of [[true,false,'movers','Sadece Hareketliler'],[false,true,'trending','Sadece Popülerler'],[true,true,'both','Hareketliler ve Popülerler']]){
+    const boards=new Boards({key,clock:()=>ts,request:async url=>{
+      const movers=url.includes('movers');
+      return Response.json(body(movers?'movers':'trending',(movers?a:b)?undefined:[]));
+    }});
+    const q=new CandidateQueue(),scan=new BoardScan(boards,ts+86400000,info=>q.offerBoard(info,ts,new Set(),new Map()));
+    await scan.refresh();
+    assert.equal(scan.stats.queued,1);
+    assert.equal(q.next(ts).mint,mint);
+    const x=point(0,mint,{},116);
+    await screenBoards(x,scan,false,false,()=>ts);
+    assert.equal(x.research.boardStatus,source);
+    assert.deepEqual(x.research.boards,proof(a,b));
+    assert.deepEqual(await boards.check(mint),proof(a,b));
+    assert.equal(boards.calls,2);
+    const state=restoreJournal([header,x]);
+    assert.equal(accounts(state).length,5);
+    assert.ok(accounts(state).every(e=>e.positions.has(mint)));
+    assert.equal(state.current.listed,1);
+    assert.equal(state.lab.report().discovery.seen,1);
+    assert.equal(state.lab.report().boardCounts[source],1);
+    const d=new Lab(55,ts).observe(x.snapshot,x.research)[3];
+    assert.ok(formatPaperTrade(mint,d).includes(label));
+    assert.equal(d.bothBoards,a&&b);
+    assert.throws(()=>restoreJournal([header,x,v115(120000,.4,.4,10)]),/V1.16/);
+  }
+});
+test('V1.16 still checks freshness, both responses, exact mint, age, MCAP and risk',()=>{
+  for(const boards of [proof(false,false),null,{...proof(true,false),mint:other},{...proof(false,true),movers:null},
+    {...proof(true,false),trending:{found:false,ts:ts-60001}},proof(1,false)]){
+    const r=point(0,mint,{},116);r.research.boards=boards;r.research.boardStatus='movers';
+    assert.ok(accounts(restoreJournal([header,r])).every(e=>!e.positions.size));
+  }
+  for(const fields of [{vSol:99},{ageMs:59999},{ageMs:3600001},{mayhem:true},{adverseMove:.08},{mevRisk:true},{migrated:true}]){
+    const r=point(0,mint,fields,116);r.research.boards=proof(false,true);
+    assert.ok(accounts(restoreJournal([header,r])).every(e=>!e.positions.size));
+  }
+});
+const scan116={type:'paper-board-scan',ts,version:116,total:2,common:0,shortlist:2,queued:2,graduated:0,tooOld:0,extended:0,
+  graduates:[],singles:[{mint,source:'movers'},{mint:other,source:'trending'}],counts:{both:0,moversOnly:1,trendingOnly:1}};
+test('V1.16 replay validates union size up to 300, category counts and duplicate mints',()=>{
+  const big={...scan116,total:300,shortlist:300,queued:300};
+  assert.equal(restoreJournal([header,big]).current.queued,300);
+  for(const fields of [{total:301},{common:1},{queued:301},{shortlist:299},{singles:[]},
+    {singles:[scan116.singles[0],{mint,source:'trending'}]},{version:115}]){
+    assert.throws(()=>restoreJournal([header,{...big,...fields}]),/Invalid/);
+  }
+});
+test('V1.15 single-list rejection is measured only from actual snapshots without rewriting fills',()=>{
+  const x=point(0,mint,{},115);x.research.boards=proof(true,false);
+  const follow=(sec,vSol)=>{const a=point(sec,mint,{vSol},115);delete a.research.boards;return a;};
+  const s=restoreJournal([header,x,follow(20,210),follow(25,40),follow(630,900)]);
+  assert.ok(accounts(s).every(e=>!e.positions.size));
+  assert.match(s.singles.report(true),/V1.15 tek liste reddi 1 .*ölçülen 1 .*2x veya üzeri 1 .*Yarıya düşen 1/);
+  assert.match(s.singles.report(true),/en yüksek 2,1x .*En düşük 0,4x/);
+  const miss=point(0,mint,{},115);miss.research.boards=proof(false,false);
+  assert.equal(restoreJournal([header,miss]).singles.legacy.size,0);
+});
+test('V1.16 unknown, delayed, stale and bought candidates never inflate unbought gains',()=>{
+  const skip=(sec,vSol,fields={})=>point(sec,mint,{vSol,mevRisk:true,...fields},116);
+  const rows=[header,scan116,scan116,skip(10,100),skip(15,900),skip(50,900,{quoteTs:ts+10000}),
+    skip(60,900,{migrated:true}),skip(65,900,{mayhem:true}),skip(120,240),skip(615,900)];
+  const state=restoreJournal(rows);
+  assert.equal(state.singles.records.size,2);
+  assert.match(state.singles.report(true),/V1.16 tek liste adayı 2 .*ölçülen 1 .*Ölçülemeyen 1 .*2x veya üzeri 1/);
+  assert.match(state.singles.report(true),/en yüksek 2,4x/);
+  assert.match(state.singles.report(true),/Başlangıç fiyatı yok/);
+  const bought=restoreJournal([header,scan116,point(10,mint,{},116),skip(50,300)]);
+  assert.match(bought.singles.report(),/V1.16 tek liste adayı 2 .*kaydı olan 1 .*ölçülen 0 .*2x veya üzeri 0/);
+});
+
+test('moves CLI reports historical counts without inventing addresses or changing the journal',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'gem-moves-'));
+  try{
+    const graduates=Array.from({length:25},(_,i)=>encode58(Buffer.alloc(32,i+10)));
+    const old={type:'paper-board-scan',version:115,ts,common:28,graduated:25,tooOld:3,extended:0,shortlist:0,queued:0,
+      counts:{both:0,moversOnly:2,trendingOnly:0},graduates};
+    const data=[header,old,scan116].map(x=>JSON.stringify(x)).join('\n')+'\n';
+    const path=join(dir,'paper-live.jsonl');
+    writeFileSync(path,data);
+    const result=execFileSync(process.execPath,['src/paper-live.mjs','--moves'],{encoding:'utf8',env:{DATA_DIR:dir}});
+    assert.match(result,/Sadece Hareketliler 2/);
+    assert.match(result,/V1.15 tek liste reddi 0/);
+    assert.match(result,/V1.16 tek liste adayı 2 .*Ölçülemeyen 2/);
+    assert.equal(readFileSync(path,'utf8'),data);
+  }finally{rmSync(dir,{recursive:true,force:true});}
 });

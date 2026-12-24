@@ -37,7 +37,7 @@ export class CurveWatch{
 }
 export function formatCurveWatch(w){
   return ['Eğri açıkken 10–20 bin $ • Tüm kayıtlar • '+w.band+' farklı coin',
-    'V1.15 ortak listede tamamlandı işareti '+w.completed+' • Önceden bu aralıkta görülen '+w.matched,
+    'Listelerde tamamlandı işareti '+w.completed+' • Önceden bu aralıkta görülen '+w.matched,
     'Eşleşenlerde GEM Avcısı • Aralıkta sanal alım '+w.bought+' • Alınmayanlarda en az bir kez liste dışı '+w.outside+' • Liste teyidi eksik '+w.unavailable,
     'Ret nedenleri örtüşebilir. Görülmeyen fiyatlar bilinmiyor.'].join('\n');
 }

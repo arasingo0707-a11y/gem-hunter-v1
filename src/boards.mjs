@@ -1,7 +1,7 @@
 // PumpFomo read:pump, public board data only. Never send a candidate or a wallet.
 import {appendFileSync,existsSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {entryFloorUsd,maxEntryAgeMs,inWatchBand} from './entry-policy.mjs';
+import {liveVersion,entryFloorUsd,maxEntryAgeMs,inWatchBand} from './entry-policy.mjs';
 import {pubkey} from './forensics.mjs';
 
 const ttl=60_000, maxCalls=1200;
@@ -26,14 +26,16 @@ export function parseBoard(body,name,now){
 }
 
 // Save only the exact address, decisions and timestamps for repeatable replay.
-export function boardStatus(proof,mint,ts){
+export const listed=status=>['movers','trending','both'].includes(status);
+export function boardStatus(proof,mint,ts,version=liveVersion){
   if(!pubkey(mint)||proof?.mint!==mint||!fresh(proof.checkedAt,ts))return 'unavailable';
   for(const name of ['movers','trending']){
     const row=proof[name];
     if(!fresh(row?.ts,proof.checkedAt)||!fresh(row.ts,ts)||typeof row.found!=='boolean')return 'unavailable';
-    if(!row.found)return 'outside';
+    if(version<116&&!row.found)return 'outside';
   }
-  return 'both';
+  if(proof.movers.found)return proof.trending.found?'both':'movers';
+  return proof.trending.found?'trending':'outside';
 }
 
 export class Boards{
@@ -91,7 +93,6 @@ export class Boards{
       const row=await this.read(name);
       if(!row)return null;
       result[name]={ts:row.ts,found:row.mints.has(mint)};
-      if(!result[name].found)break;
     }
     return {...result,checkedAt:this.clock()};
   }
@@ -99,26 +100,28 @@ export class Boards{
     const a=await this.read('movers'),b=a&&await this.read('trending');
     const now=this.clock();
     if(!b||!fresh(a.ts,now)||!fresh(b.ts,now))return null;
-    const common=[...a.mints].filter(m=>b.mints.has(m)),entries=[];
-    const graduates=[];
-    let tooOld=0,extended=0;
-    for(const mint of common){
+    const union=new Set([...a.mints,...b.mints]),entries=[],graduates=[],singles=[];
+    const counts={moversOnly:0,trendingOnly:0,both:0};
+    let both=0,tooOld=0,extended=0;
+    for(const mint of union){
       const x=a.hints.get(mint),y=b.hints.get(mint);
-      if(x.graduated||y.graduated){graduates.push(mint);continue;}
-      const age=Math.max(x.age??-1,y.age??-1);
+      const source=x&&y?'both':x?'movers':'trending';
+      if(source==='both')both++;
+      if(x?.graduated||y?.graduated){graduates.push(mint);continue;}
+      const age=Math.max(x?.age??-1,y?.age??-1),cap=Math.max(x?.cap??0,y?.cap??0);
       if(age>maxEntryAgeMs/1000){tooOld++;continue;}
       if(age>600)extended++;
-      // Hints affect queue priority only. Chain time, mode and MCAP are
-      // independently verified again before any simulated order.
-      entries.push({mint,age:x.age??y.age,cap:Math.max(x.cap,y.cap)});
+      // Board hints only rank candidates. Chain data still determines entry.
+      entries.push({mint,age,cap});
+      if(age>=60&&cap>=entryFloorUsd){
+        if(source==='both')counts.both++;
+        else {counts[source+'Only']++;singles.push({mint,source});}
+      }
     }
     entries.sort((x,y)=>Number(y.age>=60)-Number(x.age>=60)||
       Number(inWatchBand(y.cap))-Number(inWatchBand(x.cap))||y.cap-x.cap);
-    // Board-only diagnostic. Single-list candidates are never enqueued.
-    const eligible=x=>!x.graduated&&x.age>=60&&x.age<=maxEntryAgeMs/1000&&x.cap>=entryFloorUsd;
-    const single=(a,b)=>[...a.hints].filter(([m,x])=>!b.mints.has(m)&&eligible(x)).length;
-    const counts={moversOnly:single(a,b),trendingOnly:single(b,a),both:entries.filter(eligible).length};
-    return {both:common.length,entries,graduates,graduated:graduates.length,tooOld,extended,counts,expiresAt:Math.min(a.ts,b.ts)+ttl};
+    return {total:union.size,both,entries,graduates,singles,graduated:graduates.length,tooOld,extended,counts,
+      expiresAt:Math.min(a.ts,b.ts)+ttl};
   }
   async diagnostic(){
     const a=await this.read('movers'),b=a&&await this.read('trending');
@@ -133,7 +136,7 @@ export class BoardScan {
   constructor(boards,end,onScan){
     this.boards=boards;this.end=end;this.onScan=onScan;
     this.next=0;this.lockedUntil=0;this.pending=null;
-    this.stats={scans:0,errors:0,common:0,shortlist:0,queued:0};
+    this.stats={scans:0,errors:0,total:0,common:0,shortlist:0,queued:0};
   }
   async refresh(onDemand=false){
     if(this.pending)return this.pending;
@@ -148,7 +151,7 @@ export class BoardScan {
       if(!info){this.stats.errors++;return;}
       this.stats.scans++;
       this.stats.counts=info.counts;
-      this.stats.common=info.both;
+      this.stats.total=info.total;this.stats.common=info.both;
       this.stats.graduated=info.graduated;
       this.stats.tooOld=info.tooOld;
       this.stats.extended=info.extended;

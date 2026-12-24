@@ -1,6 +1,6 @@
 // Paper research only. All quotes are counterfactual, in SOL, never executable orders.
 import {entryFloorUsd,entryAgeLimit,entryShareLimit,measuredShare} from './entry-policy.mjs';
-import {boardStatus} from './boards.mjs';
+import {boardStatus,listed} from './boards.mjs';
 export const defaults = Object.freeze({
   startingUsd: 1000, referenceSolUsd: 150, positionUsd: 20, maxOpen: 5,
   maxSlip: .07, minEdge: .08, scenarioRise: .30, minScore: 70,
@@ -213,7 +213,7 @@ export class Engine {
     if(s.contextRiskBlock===true)return this.reject('context concentration/liquidity risk');
     // Old journal rows must reconstruct the original ledgers, including open
     // positions below the new floor. Exits above never consult this check.
-    let entryCapUsd;
+    let entryCapUsd,sourceBoard;
     if(research?.version>=112){
       if(s.mayhem!==false)return this.reject('mayhem or unknown mode');
       entryCapUsd=marketCapUsd(s,research.supply);
@@ -221,8 +221,8 @@ export class Engine {
       if(entryCapUsd<entryFloorUsd)return this.reject('mcap below floor');
     }
     if(research?.version>=113){
-      const status=boardStatus(research.boards,s.mint,s.ts);
-      if(status!=='both')return this.reject(status==='outside'?'outside boards':'boards unavailable');
+      sourceBoard=boardStatus(research.boards,s.mint,s.ts,research.version);
+      if(!listed(sourceBoard))return this.reject(sourceBoard==='outside'?'outside boards':'boards unavailable');
     }
     const risk=entryRisk(s,policy); if(risk)return this.reject(risk);
     if(score(s)<this.c.minScore)return this.reject('weak signal');
@@ -256,7 +256,7 @@ export class Engine {
       opened:s.ts,markTs:s.ts,partial:false,peakRatio:immediate.proceeds/q.cost,unpriced:false});
     this.metrics(s.ts);
     return {action:'buy',costSol:q.cost,slippage:q.required,...assessment,...(entryCapUsd?{entryCapUsd}:{}),
-      ...(research?.version>=113?{bothBoards:true}:{})};
+      ...(sourceBoard?{sourceBoard,bothBoards:sourceBoard==='both'}:{})};
   }
   markUnavailable(mint,ts) {
     const p=this.positions.get(mint);if(!p||!pos(ts)||ts<this.lastTs)return false;
