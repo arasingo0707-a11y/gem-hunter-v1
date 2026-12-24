@@ -522,12 +522,32 @@ test('V1.18 replays old sales unchanged and carries an open timer across an upgr
   assert.equal(before.lab.hunter.engine.closed[0].reason,'time exit');
   const rows=[header,old,{...scan116,version:118,ts:ts+1000},flowPoint(180),flowPoint(600,[1])];
   const during=restoreJournal(rows);
-  assert.equal(during.current.scans,1);
-  assert.equal(during.current.samples,2);
+  assert.equal(during.v118.scans,1);
+  assert.equal(during.v118.samples,2);
   assert.equal(during.v117.listed,1);
   assert.ok(accounts(during).every(e=>e.positions.has(mint)));
   const after=restoreJournal([...rows,flowPoint(620)]);
   assert.equal(after.lab.hunter.engine.closed[0].reason,'low activity');
   assert.ok(accounts(after).filter(e=>!e.c.hunter).every(e=>e.positions.has(mint)));
   assert.throws(()=>restoreJournal([...rows,flowPoint(620,[],117)]),/V1.18/);
+});
+
+test('V1.19 reconstructs exact GEM decisions, historical exits and reports without changing a balance',()=>{
+  const old=flowPoint(0,[],118),exit=flowPoint(600,[],118);
+  const rows=[header,old,exit];
+  const history=restoreJournal(rows);
+  const next=point(620,other,{vSol:40},119);
+  const updated=restoreJournal([...rows,next],{details:true});
+  assert.equal(updated.current.samples,1);
+  assert.equal(updated.v118.samples,2);
+  assert.deepEqual(updated.lab.hunter.engine.closed,history.lab.hunter.engine.closed);
+  assert.equal(updated.lab.hunter.engine.cash,history.lab.hunter.engine.cash);
+  assert.match(updated.review.explain({rows:new Map()},new Set(),other),/MCAP 11.000 .* altında/);
+  assert.match(updated.review.explain({rows:new Map()},new Set(),mint),/İşlem sayısı ve hacim düşük/);
+  assert.throws(()=>restoreJournal([...rows,next,point(650,third,{},118)]),/V1.19/);
+  const lab=new Lab(55,ts);
+  assert.equal(stepHunter(lab,flowPoint(0,[],119)).action,'buy');
+  assert.equal(stepHunter(lab,flowPoint(180,[],119)).action,'hold');
+  assert.equal(stepHunter(lab,flowPoint(600,[1],119)).action,'hold');
+  assert.equal(stepHunter(lab,flowPoint(620,[],119)).reason,'low activity');
 });

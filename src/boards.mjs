@@ -18,7 +18,9 @@ export function parseBoard(body,name,now){
   for(const row of data.entries){
     if(row?.c==='solana:mainnet'&&row.lp==='pump'&&pubkey(row.m)){
       mints.add(row.m);
-      hints.set(row.m,{age:Number.isFinite(row.age)&&row.age>=0?row.age:null,
+      const volume=[row.vUsd24h,row.vUsd].map(v=>typeof v==='string'&&/^\d+(?:\.\d+)?$/.test(v)?Number(v):v)
+        .find(v=>Number.isFinite(v)&&v>=0)??null;
+      hints.set(row.m,{volume,age:Number.isFinite(row.age)&&row.age>=0?row.age:null,
         cap:Number.isFinite(row.mc)?row.mc:0,graduated:row.gd>0});
     }
   }
@@ -100,7 +102,7 @@ export class Boards{
     const a=await this.read('movers'),b=a&&await this.read('trending');
     const now=this.clock();
     if(!b||!fresh(a.ts,now)||!fresh(b.ts,now))return null;
-    const union=new Set([...a.mints,...b.mints]),entries=[],graduates=[],singles=[];
+    const union=new Set([...a.mints,...b.mints]),entries=[],graduates=[],singles=[],oldMints=[];
     const counts={moversOnly:0,trendingOnly:0,both:0};
     let both=0,tooOld=0,extended=0;
     for(const mint of union){
@@ -109,10 +111,10 @@ export class Boards{
       if(source==='both')both++;
       if(x?.graduated||y?.graduated){graduates.push(mint);continue;}
       const age=Math.max(x?.age??-1,y?.age??-1),cap=Math.max(x?.cap??0,y?.cap??0);
-      if(age>maxEntryAgeMs/1000){tooOld++;continue;}
+      if(age>maxEntryAgeMs/1000){oldMints.push(mint);tooOld++;continue;}
       if(age>600)extended++;
       // Board hints only rank candidates. Chain data still determines entry.
-      entries.push({mint,age,cap,source});
+      entries.push({mint,age,cap,source,volume:x?.volume??y?.volume??null});
       if(age>=60&&cap>=entryFloorUsd){
         if(source==='both')counts.both++;
         else {counts[source+'Only']++;singles.push({mint,source});}
@@ -120,7 +122,7 @@ export class Boards{
     }
     entries.sort((x,y)=>Number(y.age>=60)-Number(x.age>=60)||
       Number(inWatchBand(y.cap))-Number(inWatchBand(x.cap))||y.cap-x.cap);
-    return {total:union.size,both,entries,graduates,singles,graduated:graduates.length,tooOld,extended,counts,
+    return {total:union.size,both,entries,oldMints,graduates,singles,graduated:graduates.length,tooOld,extended,counts,
       expiresAt:Math.min(a.ts,b.ts)+ttl};
   }
   async diagnostic(){
@@ -156,7 +158,7 @@ export class BoardScan {
       this.stats.tooOld=info.tooOld;
       this.stats.extended=info.extended;
       this.stats.shortlist=info.entries.length;
-      this.stats.queued+=this.onScan(info);
+      this.stats.queued+=this.onScan({...info,onDemand});
     }).finally(()=>{this.pending=null;});
     return this.pending;
   }

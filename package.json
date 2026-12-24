@@ -1,13 +1,13 @@
 {
   "name": "gem-hunter-v1",
-  "version": "1.18.0",
+  "version": "1.19.0",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "build": "node --check src/engine.mjs && node --check src/feed.mjs && node --check src/replay.mjs && node --check src/wallets.mjs && node --check src/context.mjs && node --check src/context-cli.mjs && node --check src/risk-context.mjs && node --check src/forensics.mjs && node --check src/forensics-cli.mjs && node --check src/live-data.mjs && node --check src/paper-live.mjs && node --check src/launcher.mjs && node --check src/telegram-check.mjs && node --check src/report-tr.mjs && node --check src/lab.mjs && node --check src/quality.mjs && node --check src/discovery.mjs && node --check src/social-links.mjs && node --check src/boards.mjs && node --check src/curve-watch.mjs && node --check src/entry-policy.mjs && node --check src/single-watch.mjs && node --check src/price-watch.mjs && node --check src/curve-quotes.mjs && sh -n upgrade-v118.sh && sh -n upgrade-v117.sh && sh -n upgrade-v116.sh && sh -n upgrade-v115.sh && sh -n upgrade-v114.sh && sh -n upgrade-v113.sh && sh -n upgrade-v112.sh && sh -n upgrade-v111.sh && sh -n upgrade-v110.sh && sh -n upgrade-v19.sh && sh -n upgrade-v17.sh && sh -n upgrade-v18.sh",
+    "build": "node --check src/engine.mjs && node --check src/feed.mjs && node --check src/replay.mjs && node --check src/wallets.mjs && node --check src/context.mjs && node --check src/context-cli.mjs && node --check src/risk-context.mjs && node --check src/forensics.mjs && node --check src/forensics-cli.mjs && node --check src/live-data.mjs && node --check src/paper-live.mjs && node --check src/launcher.mjs && node --check src/telegram-check.mjs && node --check src/report-tr.mjs && node --check src/lab.mjs && node --check src/quality.mjs && node --check src/discovery.mjs && node --check src/social-links.mjs && node --check src/boards.mjs && node --check src/curve-watch.mjs && node --check src/entry-policy.mjs && node --check src/single-watch.mjs && node --check src/price-watch.mjs && node --check src/curve-quotes.mjs && node --check src/scan-review.mjs && node --check src/scan-pool.mjs && sh -n upgrade-v119.sh && sh -n upgrade-v118.sh && sh -n upgrade-v117.sh && sh -n upgrade-v116.sh && sh -n upgrade-v115.sh && sh -n upgrade-v114.sh && sh -n upgrade-v113.sh && sh -n upgrade-v112.sh && sh -n upgrade-v111.sh && sh -n upgrade-v110.sh && sh -n upgrade-v19.sh && sh -n upgrade-v17.sh && sh -n upgrade-v18.sh",
     "test": "node --test",
     "start": "node --env-file-if-exists=.env src/launcher.mjs",
     "replay": "node src/replay.mjs",
@@ -16,6 +16,7 @@
     "forensics": "node --env-file-if-exists=.env src/forensics-cli.mjs",
     "paper:live": "node --env-file-if-exists=.env src/paper-live.mjs",
     "telegram:check": "node --env-file-if-exists=.env src/telegram-check.mjs",
+    "paper:why": "node src/paper-live.mjs --why",
     "paper:prices": "node src/paper-live.mjs --prices",
     "paper:moves": "node src/paper-live.mjs --moves",
     "paper:brief": "node src/paper-live.mjs --brief",
