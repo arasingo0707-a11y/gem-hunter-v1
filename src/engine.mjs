@@ -220,7 +220,7 @@ export class Engine {
       if(!reason)return {action:'hold',netReturn:ratio-1};
       const part=fraction===1?q:quote(s,'sell',p.units*fraction,this.c);
       if(!part.ok){this.failures++;return this.reject('partial unfillable');}
-      const cost=remainingCap*fraction;
+      const cost=remainingCap*fraction,unitsSold=p.units*fraction;
       const pnl=part.proceeds-cost;
       this.cash+=part.proceeds;this.fees+=part.fees;
       this.closed.push({mint:s.mint,ts:s.ts,reason,pnl,cost,fees:part.fees,partial:fraction!==1});
@@ -229,7 +229,7 @@ export class Engine {
         const mark=quote(s,'sell',p.units,this.c);p.mark=mark.ok?mark.proceeds:0;p.unpriced=!mark.ok;
         p.peakRatio=p.mark/p.cost;}
       this.metrics(s.ts);
-      return {action:fraction===1?'sell':'partial',reason,pnlSol:pnl,
+      return {action:fraction===1?'sell':'partial',reason,pnlSol:pnl,unitsSold,costSol:cost,proceedsSol:part.proceeds,
         ...(reason==='low activity'?{flow:p.lastFlow}:{})};
     }
     if(this.halted||this.dailyHalt)return this.reject('portfolio halt');

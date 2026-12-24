@@ -538,7 +538,7 @@ test('V1.19 reconstructs exact GEM decisions, historical exits and reports witho
   const history=restoreJournal(rows);
   const next=point(620,other,{vSol:40},119);
   const updated=restoreJournal([...rows,next],{details:true});
-  assert.equal(updated.current.samples,1);
+  assert.equal(updated.v119.samples,1);
   assert.equal(updated.v118.samples,2);
   assert.deepEqual(updated.lab.hunter.engine.closed,history.lab.hunter.engine.closed);
   assert.equal(updated.lab.hunter.engine.cash,history.lab.hunter.engine.cash);

@@ -41,7 +41,7 @@ export function pumpCurve(mint){
 // getMultipleAccounts returns values in request order, with one shared slot.
 // https://solana.com/docs/rpc/http/getmultipleaccounts
 export const batchSize=50;
-export async function readQuotes(mints,reader,clock=Date.now){
+export async function readQuotes(mints,reader,clock=Date.now,reserves=false){
   if(!mints.length||mints.length>batchSize||new Set(mints).size!==mints.length)throw Error('Invalid price batch');
   const addresses=mints.flatMap(mint=>[pumpCurve(mint),mint]);
   const result=await reader.call('getMultipleAccounts',[addresses,
@@ -53,5 +53,5 @@ export async function readQuotes(mints,reader,clock=Date.now){
   const now=clock(),at=time*1000;
   if(reader.stopped)return {error:'limit'};
   if(!Number.isSafeInteger(time)||time<=0||at>now||now-at>30000)return {error:'time'};
-  return {at,slot,quotes:mints.map((_,i)=>watchQuote(result.value[2*i],result.value[2*i+1]))};
+  return {at,slot,quotes:mints.map((_,i)=>watchQuote(result.value[2*i],result.value[2*i+1],reserves))};
 }

@@ -50,7 +50,7 @@ export function formatPositions(r){
     ' • Ayrı izlenen maliyet '+num(r.parkedCostSol??0,6)+' SOL';
 }
 export function formatParked(rows){
-  return ['GEM Hunter V1.19 | SANAL • AYRI İZLEME',
+  return ['GEM Hunter V1.20 | SANAL • AYRI İZLEME',
     'En az 5 dk geçerli satış fiyatı alınamadı. Aktif yer açıldı.',
     'Değer 0 SOL. Satış kaydedilmedi, nakit eklenmedi. Yaklaşık 10 dk sonra tekrar kontrol edilecek.',
     ...rows.map(r=>r.name+' • Maliyet '+num(r.cost,6)+' SOL • '+r.mint)].join('\n');
@@ -129,14 +129,14 @@ export function formatCapWindow(w,historical=false){
 }
 
 export function formatLab(lab){
-  if(!lab)return 'V1.19 ilk yeni gözlemi bekliyor.';
-  const lines=['GEM Hunter V1.19 | Sanal karşılaştırma',date(lab.startedAt)+' itibarıyla • Her hesap 1.000 $',
+  if(!lab)return 'V1.20 ilk yeni gözlemi bekliyor.';
+  const lines=['GEM Hunter V1.20 | Sanal karşılaştırma',date(lab.startedAt)+' itibarıyla • Her hesap 1.000 $',
     ...(lab.filtered?['Analiz V1.10 itibarıyla • Mayhem hariç • GEM Avcısı V1.11 ile başlar']:[]),
     lab.uniqueMints+' coin • '+lab.samples+' gözlem • Uygun zaman '+lab.eligibleAge,
     'Doğrulanan dağılım '+lab.actualDistribution+' • Üst sınır kullanılan '+lab.upperBound,
     'Eksik işlem geçmişi '+lab.missingActivity+' • Fiyat kıyası yok '+lab.missingPriceChange,
     'Eşleşen cüzdan işlemi '+lab.walletPairs+' • Geçmiş başarı sinyali '+lab.provenSignals];
-  lines.push('V1.19 • En az bir liste • Yeni alım yaşı 1–60 dk • İlk 10 payı en fazla %49');
+  lines.push('V1.20 • En az bir liste • Yeni alım yaşı 1–60 dk • İlk 10 payı en fazla %49');
   if(lab.capWindow)lines.push(formatCapWindow(lab.capWindow));
   const b=lab.boardCounts;
   if(b)lines.push('V1.13 ve sonrası liste kontrolleri • İkisinde '+b.both+' • Sadece Hareketliler '+b.movers+' • Sadece Popülerler '+b.trending+' • Liste koşulunu geçemeyen '+b.outside+' • Doğrulanamadı '+b.unavailable);
@@ -171,7 +171,7 @@ const detailLabels={
 const translated=k=>Object.hasOwn(detailLabels,k)?detailLabels[k]:'belirsiz';
 export function formatHit(hits,social){
   const first=hits[0];
-  const lines=['GEM Hunter V1.19 | Ret sonrası fiyat hareketi',first.mint,
+  const lines=['GEM Hunter V1.20 | Ret sonrası fiyat hareketi',first.mint,
     'Gözlem '+date(first.ts)+' • Türkiye saati'];
   for(const h of hits){
     const {observed,unknown,reserve,share,measured,activityReady,comparisonReady}=h.detail;
@@ -189,7 +189,7 @@ export function formatHit(hits,social){
 }
 
 export function formatQuality(lab,rpc,skips={}){
-  const lines=['GEM Hunter V1.19 | Veri kalitesi'];
+  const lines=['GEM Hunter V1.20 | Veri kalitesi'];
   const q=lab?.quality;
   if(q){
     lines.push((lab.filtered?'V1.10 ve sonrası gözlem ':'V1.8 ve sonrası gözlem ')+q.samples+' • Genişletilen tarama '+q.expanded+' • Tamamlanan '+q.recovered,
@@ -225,7 +225,7 @@ const studyLabels={
   pastCrash:'Kurucunun önceki coininde en az %50 düşüş'
 };
 export function formatDiscovery(d,detail=false){
-  const lines=['GEM Hunter V1.19 | Erken davranış analizi'];
+  const lines=['GEM Hunter V1.20 | Erken davranış analizi'];
   if(!d?.seen)return lines.concat('İlk uygun V1.10 gözlemi bekleniyor.').join('\n');
   lines.push('İzlenen '+d.seen+' coin • MCAP hesaplanan '+d.withSupply,
     'Sonuç ölçümü • 3–6 dk içindeki ilk SOL fiyatı');

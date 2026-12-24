@@ -109,7 +109,7 @@ export class ScanReview{
     this.track(s.mint,{ts:s.ts,code:d.action,reason:d.reason});
   }
   summary(now=Date.now()){
-    if(!this.ts)return 'V1.19 • İlk liste taraması bekleniyor';
+    if(!this.ts)return 'V1.20 • İlk liste taraması bekleniyor';
     const list=[...this.rows.values()],count=f=>list.filter(f).length;
     return 'Son tarama • Ön seçim '+list.length+' • İnceleme başladı '+count(p=>p.attempted)+
       ' • GEM kararı '+count(p=>p.checked)+' • Sıra bekleyen '+count(p=>status(p,now)==='queued')+

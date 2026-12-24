@@ -116,7 +116,7 @@ test('all five checkpoints use initial chain time and survive restart, report an
     assert.equal(readFileSync(path,'utf8'),data);assert.equal(readFileSync(x.w.path,'utf8'),before);
     appendFileSync(x.w.path,'{"broken":');
     const broken=x.create();assert.ok(broken.paused);
-    assert.equal(execFileSync(process.execPath,['src/paper-live.mjs','--validate'],{encoding:'utf8',env:{DATA_DIR:dir}}).includes('V1.19'),true);
+    assert.equal(execFileSync(process.execPath,['src/paper-live.mjs','--validate'],{encoding:'utf8',env:{DATA_DIR:dir}}).includes('V1.20'),true);
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 test('stale, early, late and missed targets remain unknown; later targets work, baseline stays fixed',async()=>{
@@ -171,4 +171,13 @@ test('throttle, no future timestamps, no writes after shutdown or duplicate jobs
   assert.equal(x.w.rows.get(mint(1)).values.size,1);
   const job=x.tick(154);x.running=false;await job;
   assert.equal(x.w.rows.get(mint(1)).values.size,1);
+});
+
+test('post-sale account reads keep actual reserves for capacity checks without altering price studies',async()=>{
+  const x=setup();
+  x.pair=()=>pair(50,(c,m)=>{c.writeBigUInt64LE(8_000_000_000n,32);c.writeBigUInt64LE(400000000000000n,24);});
+  const before=await readQuotes([mint(7)],x.reader(),()=>start);
+  assert.deepEqual(before.quotes,[{price:5e-8}]);
+  const withDepth=await readQuotes([mint(7)],x.reader(),()=>start,true);
+  assert.deepEqual(withDepth.quotes,[{price:5e-8,vSol:50,vToken:1e9,realSol:8,realToken:4e8}]);
 });

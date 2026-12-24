@@ -73,7 +73,7 @@ export function curveMode(account){
 }
 // A quote for the independent price study only. Accounts are sliced to 115
 // bytes; this does not verify the vault, sellability or any admission rule.
-export function watchQuote(curve,mint){
+export function watchQuote(curve,mint,reserves=false){
   try{
     const mode=curveMode(curve),c=data(curve),m=data(mint);
     if(mode===null||!m||m.length<82||![TOKEN,TOKEN22].includes(mint.owner)||
@@ -83,7 +83,10 @@ export function watchQuote(curve,mint){
     if(c[48]!==0||![SYSTEM,WSOL].includes(pk(c,83)))return {error:'unsupported'};
     const vt=c.readBigUInt64LE(8),vs=c.readBigUInt64LE(16);
     if(!vt||!vs||c.readBigUInt64LE(24)>m.readBigUInt64LE(36))return {error:'reserve'};
-    return {price:(Number(vs)/1e9)/(Number(vt)/10**m[44])};
+    const vSol=Number(vs)/1e9,vToken=Number(vt)/10**m[44];
+    const price=vSol/vToken;
+    if(!reserves)return {price};
+    return {price,vSol,vToken,realSol:Number(c.readBigUInt64LE(32))/1e9,realToken:Number(c.readBigUInt64LE(24))/10**m[44]};
   }catch{return {error:'account'};}
 }
 export function decodeState(candidate,accounts){

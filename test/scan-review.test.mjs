@@ -65,7 +65,7 @@ test('overdue candidates rotate forward only on fresh membership; old proof cann
   assert.deepEqual(state.review.summary(ts+62000),w.review.summary(ts+62000));
   assert.match(state.review.explain({rows:new Map()},new Set(),c),/Sıra gelmeden liste süresi doldu.*\n.*Yeni ön seçimde yok/);
   assert.equal(state.review.rows.get(b).retry,true);
-  assert.equal(state.current.scans,2);
+  assert.equal(state.v119.scans,2);
   assert.equal(state.engine.positions.size,0);
 });
 test('reserved quota stops extra reloads even with 58 unserved candidates',async()=>{
