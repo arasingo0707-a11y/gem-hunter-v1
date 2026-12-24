@@ -71,6 +71,21 @@ export function curveMode(account){
   if(account?.owner!==PUMP||!b||b.length<115||b.subarray(0,8).toString('hex')!==CURVE)return null;
   return b[81]===1?true:b[81]===0?false:null;
 }
+// A quote for the independent price study only. Accounts are sliced to 115
+// bytes; this does not verify the vault, sellability or any admission rule.
+export function watchQuote(curve,mint){
+  try{
+    const mode=curveMode(curve),c=data(curve),m=data(mint);
+    if(mode===null||!m||m.length<82||![TOKEN,TOKEN22].includes(mint.owner)||
+       m[45]!==1||m[44]>9||!m.readBigUInt64LE(36))return {error:'account'};
+    if(mode)return {error:'mayhem'};
+    if(c[48]===1)return {error:'complete'};
+    if(c[48]!==0||![SYSTEM,WSOL].includes(pk(c,83)))return {error:'unsupported'};
+    const vt=c.readBigUInt64LE(8),vs=c.readBigUInt64LE(16);
+    if(!vt||!vs||c.readBigUInt64LE(24)>m.readBigUInt64LE(36))return {error:'reserve'};
+    return {price:(Number(vs)/1e9)/(Number(vt)/10**m[44])};
+  }catch{return {error:'account'};}
+}
 export function decodeState(candidate,accounts){
   if(!Array.isArray(accounts)||accounts.length!==3)return null;
   const [curve,mint,vault]=accounts,[c,m,v]=accounts.map(data);

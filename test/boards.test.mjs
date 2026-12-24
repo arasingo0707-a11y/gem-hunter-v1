@@ -363,7 +363,7 @@ test('V1.16 either source reaches all five accounts, correct label and no backfi
     const state=restoreJournal([header,x]);
     assert.equal(accounts(state).length,5);
     assert.ok(accounts(state).every(e=>e.positions.has(mint)));
-    assert.equal(state.current.listed,1);
+    assert.equal(state.v116.listed,1);
     assert.equal(state.lab.report().discovery.seen,1);
     assert.equal(state.lab.report().boardCounts[source],1);
     const d=new Lab(55,ts).observe(x.snapshot,x.research)[3];
@@ -387,7 +387,7 @@ const scan116={type:'paper-board-scan',ts,version:116,total:2,common:0,shortlist
   graduates:[],singles:[{mint,source:'movers'},{mint:other,source:'trending'}],counts:{both:0,moversOnly:1,trendingOnly:1}};
 test('V1.16 replay validates union size up to 300, category counts and duplicate mints',()=>{
   const big={...scan116,total:300,shortlist:300,queued:300};
-  assert.equal(restoreJournal([header,big]).current.queued,300);
+  assert.equal(restoreJournal([header,big]).v116.queued,300);
   for(const fields of [{total:301},{common:1},{queued:301},{shortlist:299},{singles:[]},
     {singles:[scan116.singles[0],{mint,source:'trending'}]},{version:115}]){
     assert.throws(()=>restoreJournal([header,{...big,...fields}]),/Invalid/);
@@ -431,4 +431,16 @@ test('moves CLI reports historical counts without inventing addresses or changin
     assert.match(result,/V1.16 tek liste adayı 2 .*Ölçülemeyen 2/);
     assert.equal(readFileSync(path,'utf8'),data);
   }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('V1.17 preserves V1.16 paper history and either board admission; no price study data in portfolios',()=>{
+  const old=point(0,mint,{},116);old.research.boards=proof(false,true);
+  const next=point(3,other,{},117);next.research.boards.trending.found=false;
+  const rows=[header,scan116,old,{...scan116,ts:ts+1000,version:117},next];
+  const state=restoreJournal(rows);
+  assert.equal(state.current.listed,1);
+  assert.equal(state.v116.listed,1);
+  assert.ok(accounts(state).every(e=>e.positions.has(mint)&&e.positions.has(other)));
+  assert.throws(()=>restoreJournal([...rows,point(8,third,{},116)]),/V1.17/);
+  assert.throws(()=>restoreJournal([...rows,{type:'sample',items:[]}]),/Invalid/);
 });

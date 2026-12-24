@@ -112,7 +112,7 @@ export class Boards{
       if(age>maxEntryAgeMs/1000){tooOld++;continue;}
       if(age>600)extended++;
       // Board hints only rank candidates. Chain data still determines entry.
-      entries.push({mint,age,cap});
+      entries.push({mint,age,cap,source});
       if(age>=60&&cap>=entryFloorUsd){
         if(source==='both')counts.both++;
         else {counts[source+'Only']++;singles.push({mint,source});}
